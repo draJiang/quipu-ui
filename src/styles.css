@@ -23,7 +23,7 @@
   width: 100%; height: 100%; padding: 1rem 1.5rem;
   border-radius: 12px; border: 1px solid var(--border); background: var(--q-bg);
   box-shadow: 0 1px 4px #00000012; overflow: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; overflow-wrap: anywhere;
+  scrollbar-width: thin; scrollbar-gutter: stable; overflow-wrap: anywhere;
 }
 .q-frame[data-kind=text][data-color=default] {
   border-color: transparent;
@@ -32,9 +32,8 @@
 .q-board[data-editable] .q-node:hover > .q-content > .q-frame[data-kind=text][data-color=default] {
   border-color: color-mix(in srgb, var(--border) 75%, transparent);
 }
-.q-frame[data-kind=image] { padding: 0; display: grid; place-items: center; overflow: hidden }
+.q-frame[data-kind=image] { padding: 0; display: grid; place-items: center; overflow: hidden; scrollbar-gutter: auto }
 .q-frame[data-kind=image] > img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain }
-.q-frame .note-preview-title { margin: .25rem 0 .75rem }
 .q-frame .q-source { color: var(--muted-foreground); font-size: .8125rem; margin-bottom: .75rem }
 .q-frame .quipu-highlight-quote { --highlight-bar-color: #e8b235; margin: 0 0 .75rem; }
 .q-text-placeholder {
@@ -46,22 +45,8 @@
   user-select: none;
 }
 .q-document { overflow-wrap: anywhere }
-.q-document .bn-editor > :first-child { margin-top: 0 }
-.q-document .bn-editor > :last-child { margin-bottom: 0 }
-.q-document :is(h1,h2,h3,h4,h5,h6) { font-size: var(--level); margin: 1.125rem 0 .375rem; font-weight: 700 }
-.q-document :is(p,ul,ol,blockquote,pre,table) { margin: .5em 0 }
-.q-document :is(ol,ul) { padding-left: 1.5em }
-.q-document li { margin: .2em 0 }
-.q-document li::marker { color: var(--muted-foreground) }
-.q-document blockquote { border-left: 2px solid var(--border); padding-left: .8em }
-.q-document pre { background: var(--muted); border-radius: 6px; padding: .65em; overflow: auto; font-size: .88em }
-.q-document a { color: var(--q-link, #2563eb) }
 .q-document img { display: block; max-width: 100%; height: auto }
 .q-document button.quipu-reference-chip { border: 0 }
-.q-document table { border-collapse: collapse; width: 100%; font-size: .9em }
-.q-document :is(th,td) { padding: .3em .55em; border: 1px solid var(--border) }
-.q-document .task-list-item { list-style: none; margin-left: -1.4em }
-.q-document .task-list-item input { margin-right: .45em }
 
 .q-board {
   position: relative; isolation: isolate; overflow: hidden; width: 100%; height: 100%;
@@ -75,8 +60,10 @@
 }
 .q-selected { outline: calc(1.5px * var(--q-inverse)) solid var(--q-accent) }
 .q-node:focus-visible, .q-active, .q-editing, .q-armed { outline: calc(2px * var(--q-inverse)) solid var(--q-accent) }
-.q-content { width: 100%; height: 100%; pointer-events: none }
+.q-content { position: relative; width: 100%; height: 100%; pointer-events: none }
 .q-active .q-content, .q-editing .q-content { pointer-events: auto; user-select: text; -webkit-user-select: text; cursor: auto }
+.q-editor-handoff { position: absolute; inset: 0; opacity: 0; pointer-events: none }
+.q-editor-handoff[data-handoff-ready="true"] { position: static; width: 100%; height: 100%; opacity: 1; pointer-events: auto }
 .q-grip {
   position: absolute; top: 0; left: 0; right: 0; height: 16px; cursor: grab; border-radius: 12px 12px 0 0;
 }

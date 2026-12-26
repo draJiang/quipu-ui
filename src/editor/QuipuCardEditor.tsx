@@ -8,35 +8,36 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type MutableRefObject,
   type PointerEvent,
 } from "react";
 import { en } from "@blocknote/core/locales";
 import { BlockNoteViewRaw, useCreateBlockNote } from "@blocknote/react";
 import { TextSelection } from "@tiptap/pm/state";
 import type { ColorScheme } from "../engine/types.js";
-import { BulletCollapseStore } from "./bullet-collapse-store.js";
+import {
+  defaultBoardSelectionStore,
+  type BoardSelectionStore,
+} from "./board-selection.js";
+import { bulletCollapseStore, type BulletCollapseStore } from "./bullet-collapse-store.js";
+import {
+  defaultQuipuHtmlSerializer,
+  safePreviewExternalHref,
+  type BlockNoteHtmlSerializer,
+} from "./document-preview.js";
 import { editorBulletCollapse } from "./editor-bullet-collapse.js";
 import { editorDivider } from "./editor-divider.js";
 import { editorIme } from "./editor-ime.js";
 import { editorPlaceholder } from "./editor-placeholder.js";
+import { whenEditorImagesReady } from "./image-ready.js";
 import { parseMarkdownToBlocks, serializeBlocksToMarkdown } from "./markdown.js";
-import { quipuEditorSchema, type QuipuEditorBlock } from "./schema.js";
+import {
+  quipuEditorSchema,
+  type QuipuBlockNoteEditor,
+  type QuipuEditorBlock,
+} from "./schema.js";
 
 export const DEFAULT_CARD_EDITOR_PLACEHOLDER = "Enter text";
-
-function safeExternalHref(href: string): string | null {
-  const trimmed = href.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:") {
-      return parsed.href;
-    }
-  } catch {
-    // Reject malformed or relative URLs.
-  }
-  return null;
-}
 
 export interface QuipuCardEditorProps {
   /** Initial Markdown source to edit. */
@@ -49,10 +50,20 @@ export interface QuipuCardEditorProps {
   ariaLabel?: string;
   /** Focus the editor on mount. Defaults to true. */
   autoFocus?: boolean;
+  /** Whether blurring outside the editor automatically commits. Defaults to true. */
+  commitOnBlur?: boolean;
   /** Optional click coordinates to place the caret where the user clicked on the card. */
   initialClientPoint?: { x: number; y: number };
-  /** Optional custom bullet collapse store; defaults to an isolated per-editor store. */
+  /** Optional key for saving/restoring ProseMirror caret selection across unmounts. */
+  selectionKey?: string;
+  /** Optional custom selection store; defaults to the shared BoardSelectionStore. */
+  selectionStore?: BoardSelectionStore;
+  /** Optional custom bullet collapse store; defaults to the shared BulletCollapseStore. */
   collapseStore?: BulletCollapseStore;
+  /** Optional serializer cache warmed on commit/escape so exiting to preview renders on frame 0. */
+  previewSerializer?: BlockNoteHtmlSerializer;
+  /** Optional ref populated with the underlying BlockNoteEditor instance. */
+  editorRef?: MutableRefObject<QuipuBlockNoteEditor | null>;
   /** Optional URL resolver for image blocks. */
   resolveImage?: (src: string) => string | undefined;
   /** Optional handler when clicking `#id` reference links. */
@@ -63,6 +74,10 @@ export interface QuipuCardEditorProps {
   onCommit?: (markdown: string, dirty: boolean, reason?: "blur" | "shortcut") => void;
   /** Called when pressing Escape. Includes latest Markdown and whether any edit occurred. */
   onEscape?: (markdown: string, dirty: boolean) => void;
+  /** Called when pressing ArrowUp with a collapsed caret at the very start of the document. */
+  onArrowUpAtStart?: () => void;
+  /** Called once the editor DOM and inline images are ready for zero-flash reveal. */
+  onReady?: () => void;
   /** Called whenever the inner block group height changes (for card auto-height). */
   onContentHeightChange?: (contentHeight: number) => void;
   /** Called when IME composition state changes. */
@@ -76,7 +91,8 @@ export interface QuipuCardEditorProps {
  *
  * Provides live WYSIWYG Markdown editing (headings, lists, checklists, quotes,
  * code blocks, dividers, tables, `==highlight==`, Tab indentation, collapsible
- * bullets, and CJK IME safety) with zero Tailwind or desktop-host coupling.
+ * bullets, caret persistence, zero-flash readiness signaling, and CJK IME safety)
+ * with zero Tailwind or desktop-host coupling.
  */
 export function QuipuCardEditor({
   initialMarkdown,
@@ -84,13 +100,20 @@ export function QuipuCardEditor({
   placeholder = DEFAULT_CARD_EDITOR_PLACEHOLDER,
   ariaLabel = "Card text",
   autoFocus = true,
+  commitOnBlur = true,
   initialClientPoint,
-  collapseStore,
+  selectionKey,
+  selectionStore = defaultBoardSelectionStore,
+  collapseStore = bulletCollapseStore,
+  previewSerializer = defaultQuipuHtmlSerializer,
+  editorRef,
   resolveImage,
   onOpenReference,
   onChange,
   onCommit,
   onEscape,
+  onArrowUpAtStart,
+  onReady,
   onContentHeightChange,
   onCompositionChange,
   className = "",
@@ -99,6 +122,7 @@ export function QuipuCardEditor({
   const composingRef = useRef(false);
   const dirtyRef = useRef(false);
   const finishedRef = useRef(false);
+  const selectionReadyRef = useRef(false);
   const initialMarkdownRef = useRef(initialMarkdown);
 
   const onChangeRef = useRef(onChange);
@@ -107,6 +131,10 @@ export function QuipuCardEditor({
   onCommitRef.current = onCommit;
   const onEscapeRef = useRef(onEscape);
   onEscapeRef.current = onEscape;
+  const onArrowUpAtStartRef = useRef(onArrowUpAtStart);
+  onArrowUpAtStartRef.current = onArrowUpAtStart;
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const onHeightRef = useRef(onContentHeightChange);
   onHeightRef.current = onContentHeightChange;
   const onCompositionRef = useRef(onCompositionChange);
@@ -115,11 +143,12 @@ export function QuipuCardEditor({
   resolveImageRef.current = resolveImage;
   const onOpenReferenceRef = useRef(onOpenReference);
   onOpenReferenceRef.current = onOpenReference;
-
-  const localCollapseStore = useMemo(
-    () => collapseStore ?? new BulletCollapseStore({ storage: undefined }),
-    [collapseStore],
-  );
+  const selectionKeyRef = useRef(selectionKey);
+  selectionKeyRef.current = selectionKey;
+  const selectionStoreRef = useRef(selectionStore);
+  selectionStoreRef.current = selectionStore;
+  const previewSerializerRef = useRef(previewSerializer);
+  previewSerializerRef.current = previewSerializer;
 
   const initialBlocks = useMemo(
     () => parseMarkdownToBlocks(initialMarkdownRef.current),
@@ -146,7 +175,7 @@ export function QuipuCardEditor({
     links: {
       isValidLink: href => {
         const trimmed = href.trim();
-        return trimmed.startsWith("#") || Boolean(safeExternalHref(trimmed));
+        return trimmed.startsWith("#") || Boolean(safePreviewExternalHref(trimmed));
       },
       onClick: event => {
         if (event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return false;
@@ -159,7 +188,7 @@ export function QuipuCardEditor({
           onOpenReferenceRef.current(href.slice(1));
           return true;
         }
-        const safe = safeExternalHref(href);
+        const safe = safePreviewExternalHref(href);
         if (safe) {
           event.preventDefault();
           event.stopPropagation();
@@ -180,7 +209,7 @@ export function QuipuCardEditor({
       editorPlaceholder({ defaultText: placeholder }),
       editorDivider({}),
       editorBulletCollapse({
-        store: localCollapseStore,
+        store: collapseStore,
         onCollapseChange: () => {
           const group = rootRef.current?.querySelector<HTMLElement>(".bn-block-group");
           if (group) onHeightRef.current?.(group.offsetHeight);
@@ -195,6 +224,35 @@ export function QuipuCardEditor({
     ],
   });
 
+  useEffect(() => {
+    if (!editorRef) return;
+    editorRef.current = editor;
+    return () => {
+      if (editorRef.current === editor) editorRef.current = null;
+    };
+  }, [editor, editorRef]);
+
+  const saveCurrentSelection = () => {
+    const key = selectionKeyRef.current;
+    if (!key || !selectionReadyRef.current) return;
+    const tiptap = editor._tiptapEditor;
+    if (!tiptap || tiptap.isDestroyed) return;
+    const { anchor, head } = tiptap.state.selection;
+    selectionStoreRef.current.set(key, { anchor, head });
+  };
+
+  useEffect(() => {
+    const tiptap = editor._tiptapEditor;
+    const onSelectionUpdate = () => saveCurrentSelection();
+    tiptap?.on("selectionUpdate", onSelectionUpdate);
+    tiptap?.on("update", onSelectionUpdate);
+    return () => {
+      saveCurrentSelection();
+      tiptap?.off("selectionUpdate", onSelectionUpdate);
+      tiptap?.off("update", onSelectionUpdate);
+    };
+  }, [editor]);
+
   const measureContentHeight = () => {
     const group = rootRef.current?.querySelector<HTMLElement>(".bn-block-group");
     if (group) onHeightRef.current?.(group.offsetHeight);
@@ -205,18 +263,34 @@ export function QuipuCardEditor({
       ? serializeBlocksToMarkdown(editor.document)
       : initialMarkdownRef.current;
 
+  const warmPreviewCache = (markdown: string) => {
+    try {
+      const html = editor.blocksToFullHTML(editor.document);
+      if (html) {
+        previewSerializerRef.current.warmMarkdown(markdown, html);
+      }
+    } catch {
+      // Non-fatal if editor is already torn down.
+    }
+  };
+
   const finishCommit = (reason: "blur" | "shortcut") => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    saveCurrentSelection();
     if (dirtyRef.current) measureContentHeight();
-    onCommitRef.current?.(currentMarkdown(), dirtyRef.current, reason);
+    const md = currentMarkdown();
+    warmPreviewCache(md);
+    onCommitRef.current?.(md, dirtyRef.current, reason);
   };
 
   const finishEscape = () => {
     if (finishedRef.current) return;
     finishedRef.current = true;
+    saveCurrentSelection();
     if (dirtyRef.current) measureContentHeight();
     const md = currentMarkdown();
+    warmPreviewCache(md);
     if (onEscapeRef.current) {
       onEscapeRef.current(md, dirtyRef.current);
     } else {
@@ -224,10 +298,13 @@ export function QuipuCardEditor({
     }
   };
 
-  // Focus editor on mount and place caret near the click coordinates when provided.
+  // Focus editor on mount and place caret at click coordinates, saved selection, or end.
   const initialPointRef = useRef(initialClientPoint);
   useEffect(() => {
-    if (!autoFocus) return;
+    if (!autoFocus) {
+      selectionReadyRef.current = true;
+      return;
+    }
     let cancelled = false;
     const focusNow = () => {
       if (cancelled || editor._tiptapEditor?.isDestroyed || editor.headless) return;
@@ -242,12 +319,27 @@ export function QuipuCardEditor({
             view.dispatch(view.state.tr.setSelection(selection).setMeta("addToHistory", false));
           }
         } else {
-          const endPos = Math.max(0, view.state.doc.content.size);
-          const selection = TextSelection.near(view.state.doc.resolve(endPos), -1);
-          view.dispatch(view.state.tr.setSelection(selection).setMeta("addToHistory", false));
+          const key = selectionKeyRef.current;
+          const saved = key ? selectionStoreRef.current.get(key) : undefined;
+          if (saved) {
+            const max = view.state.doc.content.size;
+            const anchor = Math.max(0, Math.min(max, saved.anchor));
+            const head = Math.max(0, Math.min(max, saved.head));
+            const selection = TextSelection.between(
+              view.state.doc.resolve(anchor),
+              view.state.doc.resolve(head),
+            );
+            view.dispatch(view.state.tr.setSelection(selection).setMeta("addToHistory", false));
+          } else {
+            const endPos = Math.max(0, view.state.doc.content.size);
+            const selection = TextSelection.near(view.state.doc.resolve(endPos), -1);
+            view.dispatch(view.state.tr.setSelection(selection).setMeta("addToHistory", false));
+          }
         }
+        selectionReadyRef.current = true;
         view.focus();
       } catch {
+        selectionReadyRef.current = true;
         try {
           editor.focus();
         } catch {
@@ -262,6 +354,15 @@ export function QuipuCardEditor({
     };
   }, [autoFocus, editor]);
 
+  // Signal zero-flash readiness once DOM & any inline BlockNote images have settled.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    return whenEditorImagesReady(root, () => {
+      onReadyRef.current?.();
+    });
+  }, []);
+
   // Observe inner block group height for live auto-height growth while typing.
   useLayoutEffect(() => {
     const root = rootRef.current;
@@ -271,6 +372,7 @@ export function QuipuCardEditor({
     let frame = 0;
 
     const measure = () => {
+      if (!dirtyRef.current) return;
       const group = root.querySelector<HTMLElement>(".bn-block-group");
       if (group) onHeightRef.current?.(group.offsetHeight);
     };
@@ -283,14 +385,13 @@ export function QuipuCardEditor({
       observed = group;
       if (group) {
         observer = new ResizeObserver(() => {
-          if (frame) return;
+          if (!dirtyRef.current || frame) return;
           frame = requestAnimationFrame(() => {
             frame = 0;
             measure();
           });
         });
         observer.observe(group);
-        measure();
       }
     };
 
@@ -323,6 +424,30 @@ export function QuipuCardEditor({
       event.preventDefault();
       event.stopPropagation();
       finishCommit("shortcut");
+      return;
+    }
+    if (
+      event.key === "ArrowUp"
+      && !event.shiftKey
+      && !event.metaKey
+      && !event.ctrlKey
+      && !event.altKey
+      && onArrowUpAtStartRef.current
+    ) {
+      try {
+        const view = editor.prosemirrorView;
+        const { selection } = view.state;
+        if (selection.empty) {
+          const atStart = view.endOfTextblock("up") && selection.$from.pos <= 3;
+          if (atStart) {
+            event.preventDefault();
+            event.stopPropagation();
+            onArrowUpAtStartRef.current();
+          }
+        }
+      } catch {
+        // Ignore if ProseMirror view is unavailable.
+      }
     }
   };
 
@@ -331,6 +456,7 @@ export function QuipuCardEditor({
   };
 
   const handleBlurCapture = (event: FocusEvent<HTMLDivElement>) => {
+    if (!commitOnBlur) return;
     const nextTarget = event.relatedTarget as Node | null;
     if (nextTarget && rootRef.current?.contains(nextTarget)) return;
     if (composingRef.current) return;

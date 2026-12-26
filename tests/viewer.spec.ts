@@ -369,10 +369,11 @@ test("single-click editor preserves untouched undo history, supports nested Tab 
   await page.mouse.click(noteCenter.x, noteCenter.y);
   const editor = page.getByRole("textbox", { name: "Card text" });
   await expect(editor).toBeVisible();
-  await expect(note.locator("h1.note-preview-title")).toHaveText("Sound waves");
+  await expect(note.getByRole("textbox", { name: "Note title" })).toHaveValue("Sound waves");
   await expect(editor.locator("mark")).toHaveText("air pressure");
   await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
+  await expect(note.locator("h1.note-preview-title")).toHaveText("Sound waves");
   await expect(tool(page, "Undo")).toBeDisabled();
 
   // Create a new card and verify nested bullets (Tab indent), divider caret continuation, and auto-height growth
@@ -624,4 +625,112 @@ test("BoardHandle getViewport returns visible world rect and selectCard selects 
   expect(after.y).toBeCloseTo(before.y, 1);
   expect(after.zoom).toBeCloseTo(before.zoom, 3);
 });
+
+test("card preview and active editor keep consistent layout, preserve scroll, edit note title, and unify #reference chips", async ({ page }) => {
+  await page.goto("/");
+  const timbre = card(page, "timbre");
+  // Wait for lazy BlockNote HTML preview to hydrate (bulletListItem rendered via blocksToFullHTML).
+  const previewBullet = timbre.locator('[data-content-type="bulletListItem"]').first();
+  await expect(previewBullet).toBeVisible();
+
+  const measureGeometry = async () =>
+    timbre.evaluate(el => {
+      const title = el.querySelector<HTMLElement>("[data-note-title-bar]");
+      const blocks = Array.from(el.querySelectorAll<HTMLElement>(".bn-block-content"));
+      const rootRect = el.getBoundingClientRect();
+      return {
+        titleTop: title ? title.getBoundingClientRect().top - rootRect.top : null,
+        titleHeight: title ? title.getBoundingClientRect().height : null,
+        blockRects: blocks.map(b => {
+          const r = b.getBoundingClientRect();
+          return { top: r.top - rootRect.top, left: r.left - rootRect.left, height: r.height };
+        }),
+      };
+    });
+
+  const beforeGeo = await measureGeometry();
+  expect(beforeGeo.blockRects.length).toBeGreaterThanOrEqual(3);
+
+  // Activate card into live editing and verify 1:1 geometry parity across title + paragraphs + bullets.
+  const tc = await center(timbre);
+  await page.mouse.click(tc.x, tc.y);
+  const editor = timbre.getByRole("textbox", { name: "Card text" });
+  await expect(editor).toBeVisible();
+  await expect(timbre.locator('[data-handoff-ready="true"]')).toBeVisible();
+
+  const activeGeo = await measureGeometry();
+  expect(activeGeo.titleTop).toBeCloseTo(beforeGeo.titleTop!, 0);
+  expect(Math.abs(activeGeo.titleHeight! - beforeGeo.titleHeight!)).toBeLessThanOrEqual(2);
+  expect(activeGeo.blockRects.length).toBe(beforeGeo.blockRects.length);
+  for (let i = 0; i < beforeGeo.blockRects.length; i++) {
+    expect(Math.abs(activeGeo.blockRects[i]!.top - beforeGeo.blockRects[i]!.top)).toBeLessThanOrEqual(2);
+    expect(Math.abs(activeGeo.blockRects[i]!.left - beforeGeo.blockRects[i]!.left)).toBeLessThanOrEqual(2);
+    expect(Math.abs(activeGeo.blockRects[i]!.height - beforeGeo.blockRects[i]!.height)).toBeLessThanOrEqual(2);
+  }
+
+  // Edit note title inline via ArrowUp / title input and verify Enter jumps to body & Ctrl+Enter commits.
+  const titleInput = timbre.getByRole("textbox", { name: "Note title" });
+  await titleInput.click();
+  await titleInput.fill("Harmonic Timbre");
+  await titleInput.press("Enter");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("Control+Enter");
+  await expect(editor).toHaveCount(0);
+  await expect(timbre.locator("h1.note-preview-title")).toHaveText("Harmonic Timbre");
+  const afterEdit = await exported(page);
+  expect(afterEdit.cards.find(c => c.id === "timbre")?.title).toBe("Harmonic Timbre");
+
+  // Insert a tall card with #reference chip and verify scroll preservation + chip style parity.
+  const vp = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+  const longBody = [
+    "Reference: [Sound waves](#note:sound-waves)",
+    ...Array.from({ length: 14 }, (_, idx) => `Paragraph line ${idx + 1} with enough content to scroll cleanly.`),
+  ].join("\n\n");
+  await page.evaluate(
+    ({ vp, longBody }) => {
+      (window as any).__quipuBoardDemo.insertAndSelect({
+        id: "scroll-ref-card",
+        kind: "note",
+        title: "Long card",
+        content: longBody,
+        x: Math.round(vp.center.x - 160),
+        y: Math.round(vp.center.y - 100),
+        width: 320,
+        height: 200,
+      });
+    },
+    { vp, longBody },
+  );
+
+  const longCard = card(page, "scroll-ref-card");
+  const previewChip = longCard.locator('a[href="#note:sound-waves"]');
+  await expect(previewChip).toBeVisible();
+  const previewChipStyle = await previewChip.evaluate(el => {
+    const s = getComputedStyle(el);
+    return { textDecorationLine: s.textDecorationLine, backgroundColor: s.backgroundColor };
+  });
+  expect(previewChipStyle.textDecorationLine).toBe("none");
+  expect(previewChipStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+
+  // Scroll the card while active, then click into edit mode and verify scrollTop + chip parity persist.
+  const lc = await center(longCard);
+  await page.mouse.move(lc.x, lc.y);
+  await page.mouse.wheel(0, 180);
+  await expect.poll(() => longCard.locator(".q-frame").evaluate(el => el.scrollTop)).toBeGreaterThan(60);
+  const savedScroll = await longCard.locator(".q-frame").evaluate(el => el.scrollTop);
+
+  await page.mouse.click(lc.x, lc.y);
+  await expect(longCard.getByRole("textbox", { name: "Card text" })).toBeVisible();
+  await expect
+    .poll(() => longCard.locator(".q-frame").evaluate(el => el.scrollTop))
+    .toBeGreaterThan(Math.max(10, savedScroll - 40));
+
+  const activeChipStyle = await longCard.locator('a[href="#note:sound-waves"]').evaluate(el => {
+    const s = getComputedStyle(el);
+    return { textDecorationLine: s.textDecorationLine, backgroundColor: s.backgroundColor };
+  });
+  expect(activeChipStyle.textDecorationLine).toBe("none");
+  expect(activeChipStyle.backgroundColor).toBe(previewChipStyle.backgroundColor);
+});
+
 

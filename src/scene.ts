@@ -482,11 +482,25 @@ export function applyBoardEdit(scene: BoardScene, edit: BoardEdit): BoardScene {
         edit.height !== undefined && validFinite(edit.height)
           ? Math.min(CARD_MAX_SIZE, Math.max(CARD_MIN_SIZE, edit.height))
           : card.height;
-      if ((card.content ?? "") === edit.content && card.height === nextHeight) return scene;
+      const nextTitle = edit.title !== undefined ? edit.title : card.title;
+      if (
+        (card.content ?? "") === edit.content
+        && card.height === nextHeight
+        && card.title === nextTitle
+      ) {
+        return scene;
+      }
       return {
         ...scene,
         cards: scene.cards.map(c =>
-          c.id === edit.id ? { ...c, content: edit.content, height: nextHeight } : c,
+          c.id === edit.id
+            ? {
+                ...c,
+                content: edit.content,
+                height: nextHeight,
+                ...(nextTitle !== undefined ? { title: nextTitle } : {}),
+              }
+            : c,
         ),
       };
     }

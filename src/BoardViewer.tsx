@@ -63,7 +63,17 @@ import {
 } from "./engine/types.js";
 import { createStore, linkPreview, paint, syncStoreScene, type LinkStart } from "./board-runtime.js";
 import { CardFrame } from "./DocumentView.js";
-import { DEFAULT_CARD_EDITOR_PLACEHOLDER, QuipuCardEditor } from "./editor/index.js";
+import {
+  BoardScrollStore,
+  BoardSelectionStore,
+  BulletCollapseStore,
+  DEFAULT_CARD_EDITOR_PLACEHOLDER,
+  QuipuCardEditor,
+  QuipuNoteTitle,
+  normalizeSubmittedNoteTitle,
+  setBoardRootGesturing,
+  type QuipuBlockNoteEditor,
+} from "./editor/index.js";
 import { applyBoardEdit, computeGroupFrame, nextGroupName } from "./scene.js";
 import type { BoardEdit, BoardProps, BoardScene, Card, Edge, Side } from "./types.js";
 
@@ -184,30 +194,64 @@ const Body = memo(function Body({
   theme,
   resolveImage,
   onOpenReference,
+  collapseStore,
+  scrollStore,
   editable,
 }: Pick<BoardProps, "renderCard" | "resolveImage" | "onOpenReference"> & {
   card: Card;
   theme: "light" | "dark";
+  collapseStore: BulletCollapseStore;
+  scrollStore: BoardScrollStore;
   editable: boolean;
 }) {
+  const frameRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const node = frameRef.current;
+    if (!node) return;
+    return scrollStore.bind(card.id, node);
+  }, [card.id, scrollStore]);
+  const syncScroll = useCallback(() => {
+    const node = frameRef.current;
+    if (node) scrollStore.apply(card.id, node);
+  }, [card.id, scrollStore]);
+
   const custom = renderCard?.(card);
   const emptyTextPlaceholder =
     custom === undefined && editable && card.kind === "text" && !(card.content ?? "").trim() ? (
       <div className="q-text-placeholder">{DEFAULT_CARD_EDITOR_PLACEHOLDER}</div>
     ) : undefined;
   return (
-    <CardFrame card={card} theme={theme} resolveImage={resolveImage} onOpenReference={onOpenReference}>
+    <CardFrame
+      card={card}
+      theme={theme}
+      resolveImage={resolveImage}
+      onOpenReference={onOpenReference}
+      collapseStore={collapseStore}
+      onRendered={syncScroll}
+      frameRef={frameRef}
+    >
       {custom ?? emptyTextPlaceholder}
     </CardFrame>
   );
 });
 
+interface CardEditCommitPayload {
+  content: string;
+  title?: string;
+  dirty: boolean;
+}
+
 function CardTextEditor({
   card,
   theme,
   initialClientPoint,
+  focusTitle = false,
+  collapseStore,
+  scrollStore,
+  selectionStore,
   resolveImage,
   onOpenReference,
+  onReady,
   onCommit,
   onEscape,
   onHeightChange,
@@ -216,68 +260,184 @@ function CardTextEditor({
   card: Card;
   theme: "light" | "dark";
   initialClientPoint?: { x: number; y: number };
+  focusTitle?: boolean;
+  collapseStore: BulletCollapseStore;
+  scrollStore: BoardScrollStore;
+  selectionStore: BoardSelectionStore;
   resolveImage?: BoardProps["resolveImage"];
   onOpenReference?: BoardProps["onOpenReference"];
-  onCommit: (content: string, dirty: boolean, reason?: "blur" | "shortcut") => void;
-  onEscape: (content: string, dirty: boolean) => void;
+  onReady?: () => void;
+  onCommit: (payload: CardEditCommitPayload, reason?: "blur" | "shortcut") => void;
+  onEscape: (payload: CardEditCommitPayload) => void;
   onHeightChange: (nextHeight: number) => void;
   registerFlush: (flush: (() => void) | null) => void;
 }) {
-  const titleRef = useRef<HTMLHeadingElement>(null);
+  const hasEditableTitle = card.kind === "note" || card.title !== undefined;
+  const frameRef = useRef<HTMLElement>(null);
+  const titleInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const bodyEditorRef = useRef<QuipuBlockNoteEditor | null>(null);
+
+  const [draftTitle, setDraftTitle] = useState(card.title ?? "");
+  const initialTitleRef = useRef(card.title ?? "");
+  const latestTitleRef = useRef(card.title ?? "");
   const latestMarkdownRef = useRef(card.content ?? "");
-  const dirtyRef = useRef(false);
+  const dirtyBodyRef = useRef(false);
+  const dirtyTitleRef = useRef(false);
+  const bodyComposingRef = useRef(false);
+  const titleComposingRef = useRef(false);
   const finishedRef = useRef(false);
 
-  const handleCommit = useCallback((markdown: string, dirty: boolean, reason?: "blur" | "shortcut") => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onCommit(markdown, dirty, reason);
-  }, [onCommit]);
+  useLayoutEffect(() => {
+    const node = frameRef.current;
+    if (!node) return;
+    return scrollStore.bind(card.id, node);
+  }, [card.id, scrollStore]);
 
-  const handleEscape = useCallback((markdown: string, dirty: boolean) => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onEscape(markdown, dirty);
-  }, [onEscape]);
+  const buildPayload = (overrideMarkdown?: string, overrideBodyDirty?: boolean, overrideTitle?: string): CardEditCommitPayload => {
+    const content = overrideMarkdown ?? latestMarkdownRef.current;
+    const rawTitle = overrideTitle ?? latestTitleRef.current;
+    const normalizedTitle = hasEditableTitle ? normalizeSubmittedNoteTitle(rawTitle) : undefined;
+    const titleDirty = hasEditableTitle && (dirtyTitleRef.current || (normalizedTitle !== undefined && normalizedTitle !== initialTitleRef.current));
+    const bodyDirty = overrideBodyDirty ?? dirtyBodyRef.current;
+    return {
+      content,
+      ...(hasEditableTitle ? { title: normalizedTitle } : {}),
+      dirty: Boolean(bodyDirty || titleDirty),
+    };
+  };
+
+  const handleCommit = useCallback(
+    (payload: CardEditCommitPayload, reason?: "blur" | "shortcut") => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      onCommit(payload, reason);
+    },
+    [onCommit],
+  );
+
+  const handleEscape = useCallback(
+    (payload: CardEditCommitPayload) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      onEscape(payload);
+    },
+    [onEscape],
+  );
 
   useEffect(() => {
-    registerFlush(() => handleCommit(latestMarkdownRef.current, dirtyRef.current));
+    registerFlush(() => handleCommit(buildPayload()));
     return () => registerFlush(null);
   }, [handleCommit, registerFlush]);
 
+  const focusBodyStart = useCallback(() => {
+    const tiptap = bodyEditorRef.current?._tiptapEditor;
+    if (!tiptap || tiptap.isDestroyed) return;
+    tiptap.commands.focus("start");
+  }, []);
+
+  const focusTitleEnd = useCallback(() => {
+    const el = titleInputRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, []);
+
+  const handleContainerBlurCapture = (event: React.FocusEvent<HTMLDivElement>) => {
+    const nextTarget = event.relatedTarget as Node | null;
+    if (nextTarget && frameRef.current?.contains(nextTarget)) return;
+    if (bodyComposingRef.current || titleComposingRef.current) return;
+    handleCommit(buildPayload(), "blur");
+  };
+
   return (
-    <CardFrame card={card} theme={theme} resolveImage={resolveImage} onOpenReference={onOpenReference}>
-      {card.title ? (
-        <h1 ref={titleRef} className="note-preview-title">
-          {card.title}
-        </h1>
-      ) : null}
-      <QuipuCardEditor
-        initialMarkdown={card.content ?? ""}
+    <div style={{ width: "100%", height: "100%" }} onBlurCapture={handleContainerBlurCapture}>
+      <CardFrame
+        card={card}
         theme={theme}
-        ariaLabel="Card text"
-        placeholder={DEFAULT_CARD_EDITOR_PLACEHOLDER}
-        initialClientPoint={initialClientPoint}
         resolveImage={resolveImage}
         onOpenReference={onOpenReference}
-        onChange={markdown => {
-          dirtyRef.current = true;
-          latestMarkdownRef.current = markdown;
-        }}
-        onCommit={handleCommit}
-        onEscape={handleEscape}
-        onContentHeightChange={contentHeight => {
-          const titleEl = titleRef.current;
-          const titleExtra = titleEl ? titleEl.offsetHeight + 16 : 0;
-          // 32px vertical frame padding (1rem top + 1rem bottom) + 2px border.
-          const desired = Math.ceil(contentHeight + titleExtra + 34);
-          const clamped = Math.max(card.height, Math.min(CARD_AUTO_HEIGHT_MAX, desired));
-          if (clamped > card.height) {
-            onHeightChange(clamped);
+        collapseStore={collapseStore}
+        frameRef={frameRef}
+      >
+        {hasEditableTitle ? (
+          <QuipuNoteTitle
+            value={draftTitle}
+            variant="card"
+            autoSelect={focusTitle}
+            inputRef={titleInputRef}
+            onChange={nextTitle => {
+              dirtyTitleRef.current = true;
+              latestTitleRef.current = nextTitle;
+              setDraftTitle(nextTitle);
+            }}
+            onCommit={normalizedTitle => {
+              if (normalizedTitle !== initialTitleRef.current) {
+                dirtyTitleRef.current = true;
+              }
+              latestTitleRef.current = normalizedTitle;
+              setDraftTitle(normalizedTitle);
+            }}
+            onCommitShortcut={normalizedTitle => {
+              latestTitleRef.current = normalizedTitle;
+              setDraftTitle(normalizedTitle);
+              handleCommit(buildPayload(undefined, undefined, normalizedTitle), "shortcut");
+            }}
+            onEscape={normalizedTitle => {
+              latestTitleRef.current = normalizedTitle;
+              setDraftTitle(normalizedTitle);
+              handleEscape(buildPayload(undefined, undefined, normalizedTitle));
+            }}
+            onFocusBody={focusBodyStart}
+            onCompositionChange={composing => {
+              titleComposingRef.current = composing;
+            }}
+          />
+        ) : null}
+        <QuipuCardEditor
+          initialMarkdown={card.content ?? ""}
+          theme={theme}
+          ariaLabel="Card text"
+          placeholder={DEFAULT_CARD_EDITOR_PLACEHOLDER}
+          autoFocus={!focusTitle}
+          commitOnBlur={false}
+          initialClientPoint={focusTitle ? undefined : initialClientPoint}
+          selectionKey={card.id}
+          selectionStore={selectionStore}
+          collapseStore={collapseStore}
+          editorRef={bodyEditorRef}
+          resolveImage={resolveImage}
+          onOpenReference={onOpenReference}
+          onReady={() => {
+            if (frameRef.current) scrollStore.apply(card.id, frameRef.current);
+            onReady?.();
+          }}
+          onArrowUpAtStart={hasEditableTitle ? focusTitleEnd : undefined}
+          onCompositionChange={composing => {
+            bodyComposingRef.current = composing;
+          }}
+          onChange={markdown => {
+            dirtyBodyRef.current = true;
+            latestMarkdownRef.current = markdown;
+          }}
+          onCommit={(markdown, dirty, reason) =>
+            handleCommit(buildPayload(markdown, dirty), reason)
           }
-        }}
-      />
-    </CardFrame>
+          onEscape={(markdown, dirty) =>
+            handleEscape(buildPayload(markdown, dirty))
+          }
+          onContentHeightChange={contentHeight => {
+            const titleEl = frameRef.current?.querySelector<HTMLElement>("[data-note-title-bar]");
+            const titleExtra = titleEl ? titleEl.offsetHeight : 0;
+            // 32px vertical frame padding (1rem top + 1rem bottom) + 2px border.
+            const desired = Math.ceil(contentHeight + titleExtra + 34);
+            const clamped = Math.max(card.height, Math.min(CARD_AUTO_HEIGHT_MAX, desired));
+            if (clamped > card.height) {
+              onHeightChange(clamped);
+            }
+          }}
+        />
+      </CardFrame>
+    </div>
   );
 }
 
@@ -295,6 +455,7 @@ export function BoardViewer({
   renderCard,
   resolveImage,
   onOpenReference,
+  collapseStore: externalCollapseStore,
   onFocusCard,
   onZoomChange,
   ref,
@@ -313,16 +474,23 @@ export function BoardViewer({
   const gesture = useRef<Gesture | null>(null);
   const panFrame = useRef<number | null>(null);
   const paintFrame = useRef<number | null>(null);
+  const wheelGestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spaceHeldRef = useRef(false);
   const menuKeyRef = useRef(0);
   const pendingSelectGroupIdRef = useRef<string | null>(null);
   const pendingEditGroupIdRef = useRef<string | null>(null);
   const pendingEditCardIdRef = useRef<string | null>(null);
   const editClickPointRef = useRef<Point | undefined>(undefined);
+  const editFocusTitleRef = useRef(false);
   const activeEditorFlushRef = useRef<(() => void) | null>(null);
   const editingCardHeightRef = useRef<{ id: string; height: number } | null>(null);
   const pendingSelectCardIdRef = useRef<string | null>(null);
   const pendingFocusCardIdRef = useRef<string | null>(null);
+
+  const [internalCollapseStore] = useState(() => new BulletCollapseStore({ storage: undefined }));
+  const collapseStore = externalCollapseStore ?? internalCollapseStore;
+  const [scrollStore] = useState(() => new BoardScrollStore());
+  const [selectionStore] = useState(() => new BoardSelectionStore());
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<BoardCameraState | null>(null);
@@ -335,6 +503,7 @@ export function BoardViewer({
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editingReadyCardId, setEditingReadyCardId] = useState<string | null>(null);
   const [editingCardHeight, setEditingCardHeight] = useState<{ id: string; height: number } | null>(null);
   editingCardHeightRef.current = editingCardHeight;
   const [contextMenu, setContextMenu] = useState<BoardContextMenuSession | null>(null);
@@ -558,7 +727,9 @@ export function BoardViewer({
     if (pendingEditCardId && scene.cards.some(c => c.id === pendingEditCardId)) {
       pendingEditCardIdRef.current = null;
       editClickPointRef.current = undefined;
+      editFocusTitleRef.current = false;
       setEditingCardHeight(null);
+      setEditingReadyCardId(null);
       store.setSelectedCards([pendingEditCardId]);
       focus(pendingEditCardId);
       setEditingCardId(pendingEditCardId);
@@ -573,11 +744,14 @@ export function BoardViewer({
     setActive(id => (id && cards.has(id) ? id : null));
     setReaderCardId(id => (id && cards.has(id) ? id : null));
     setEditingCardId(id => (id && cards.has(id) ? id : null));
+    setEditingReadyCardId(id => (id && cards.has(id) ? id : null));
     setEditingCardHeight(prev => (prev && cards.has(prev.id) ? prev : null));
     setEditingEdgeId(id => (id && scene.edges.some(e => e.id === id) ? id : null));
     setEditingGroupId(id => (id && scene.groups.some(g => g.id === id) ? id : null));
+    scrollStore.prune(id => cards.has(id));
+    selectionStore.prune(id => cards.has(id));
     paintNow();
-  }, [scene, cards, focus, paintNow, store]);
+  }, [scene, cards, focus, paintNow, scrollStore, selectionStore, store]);
 
   useLayoutEffect(() => {
     const pendingFocusCardId = pendingFocusCardIdRef.current;
@@ -615,10 +789,14 @@ export function BoardViewer({
 
   useEffect(() => {
     const unsubStatic = store.subscribeStatic(schedulePaint);
-    const unsubOverlay = store.subscribeOverlay(schedulePaint);
+    const unsubOverlay = store.subscribeOverlay(() => {
+      setBoardRootGesturing(surface.current, store.getOverlay().gesturing);
+      schedulePaint();
+    });
     return () => {
       unsubStatic();
       unsubOverlay();
+      setBoardRootGesturing(surface.current, false);
       if (paintFrame.current !== null) {
         cancelAnimationFrame(paintFrame.current);
         paintFrame.current = null;
@@ -738,6 +916,14 @@ export function BoardViewer({
       if (!e.ctrlKey && !e.metaKey && (e.target as Element).closest(".q-active .q-frame")) return;
       e.preventDefault();
       if (gesture.current) return;
+      setBoardRootGesturing(el, true);
+      if (wheelGestureTimerRef.current !== null) clearTimeout(wheelGestureTimerRef.current);
+      wheelGestureTimerRef.current = setTimeout(() => {
+        wheelGestureTimerRef.current = null;
+        if (!store.getOverlay().gesturing) {
+          setBoardRootGesturing(el, false);
+        }
+      }, 160);
       const rect = el.getBoundingClientRect();
       const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
       setView(prev =>
@@ -753,8 +939,15 @@ export function BoardViewer({
       );
     }
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, [fit, reader]);
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      if (wheelGestureTimerRef.current !== null) {
+        clearTimeout(wheelGestureTimerRef.current);
+        wheelGestureTimerRef.current = null;
+      }
+      setBoardRootGesturing(el, false);
+    };
+  }, [fit, reader, store]);
 
   useEffect(() => {
     if (size.width) onZoomChange?.(camera.zoom);
@@ -865,6 +1058,7 @@ export function BoardViewer({
     focus(null);
     setEditingEdgeId(null);
     setEditingCardId(null);
+    setEditingReadyCardId(null);
     pendingSelectGroupIdRef.current = groupId;
     pendingEditGroupIdRef.current = groupId;
     commit({ type: "create-group", group: { id: groupId, name, nodeIds, ...frame } });
@@ -1308,7 +1502,7 @@ export function BoardViewer({
 
     const hit = store.hitTestPoint(start, camera);
 
-    // If pointer hits inside an active/editing card's body (not a link dot, resize handle, or drag grip),
+    // If pointer hits inside an editing card's body (or a read-only active card / link inside an active preview),
     // let ProseMirror editing / text selection / link clicks / scrolling work natively.
     if (
       hit.kind === "card"
@@ -1319,7 +1513,15 @@ export function BoardViewer({
       && !armed
       && !pair
     ) {
-      return;
+      const hitCard = cards.get(hit.cardId);
+      const canActivateInlineEditor =
+        canEditText
+        && editingCardId !== hit.cardId
+        && (hitCard?.kind === "text" || hitCard?.kind === "note")
+        && !target.closest("a[href], [data-reference-href], button");
+      if (!canActivateInlineEditor) {
+        return;
+      }
     }
 
     // Commit and dismiss any active inline card editor when interacting outside it
@@ -1733,6 +1935,7 @@ export function BoardViewer({
           else next.add(g.card.id);
           focus(null);
           setEditingCardId(null);
+          setEditingReadyCardId(null);
           setEditingCardHeight(null);
           store.setSelectedCards(next);
         } else {
@@ -1743,8 +1946,21 @@ export function BoardViewer({
           } else if (canEditText && (g.card.kind === "text" || g.card.kind === "note")) {
             setEditingEdgeId(null);
             setEditingGroupId(null);
-            editClickPointRef.current = { x: e.clientX, y: e.clientY };
+            const titleBar = surface.current?.querySelector<HTMLElement>(
+              `[data-quipu-card="${CSS.escape(g.card.id)}"] [data-note-title-bar]`,
+            );
+            const titleRect = titleBar?.getBoundingClientRect();
+            const clickedTitle = Boolean(
+              titleRect
+              && e.clientX >= titleRect.left
+              && e.clientX <= titleRect.right
+              && e.clientY >= titleRect.top
+              && e.clientY <= titleRect.bottom,
+            );
+            editFocusTitleRef.current = clickedTitle;
+            editClickPointRef.current = clickedTitle ? undefined : { x: e.clientX, y: e.clientY };
             setEditingCardHeight(null);
+            setEditingReadyCardId(null);
             setEditingCardId(g.card.id);
           }
         }
@@ -1926,6 +2142,7 @@ export function BoardViewer({
         e.preventDefault();
         if (editingCardId) activeEditorFlushRef.current?.();
         setEditingCardId(null);
+        setEditingReadyCardId(null);
         setEditingCardHeight(null);
         setEditingEdgeId(null);
         setEditingGroupId(null);
@@ -2150,8 +2367,21 @@ export function BoardViewer({
         e.preventDefault();
         setEditingEdgeId(null);
         setEditingGroupId(null);
-        editClickPointRef.current = { x: e.clientX, y: e.clientY };
+        const titleBar = surface.current?.querySelector<HTMLElement>(
+          `[data-quipu-card="${CSS.escape(card.id)}"] [data-note-title-bar]`,
+        );
+        const titleRect = titleBar?.getBoundingClientRect();
+        const clickedTitle = Boolean(
+          titleRect
+          && e.clientX >= titleRect.left
+          && e.clientX <= titleRect.right
+          && e.clientY >= titleRect.top
+          && e.clientY <= titleRect.bottom,
+        );
+        editFocusTitleRef.current = clickedTitle;
+        editClickPointRef.current = clickedTitle ? undefined : { x: e.clientX, y: e.clientY };
         setEditingCardHeight(null);
+        setEditingReadyCardId(null);
         store.setSelectedCards([card.id]);
         focus(card.id);
         setEditingCardId(card.id);
@@ -2215,6 +2445,7 @@ export function BoardViewer({
           const topPos = live?.y ?? card.y;
           const width = live?.width ?? card.width;
           const isEditing = editingCardId === card.id;
+          const editorReady = isEditing && editingReadyCardId === card.id;
           const height =
             live?.height
             ?? (isEditing && editingCardHeight?.id === card.id ? editingCardHeight.height : card.height);
@@ -2232,21 +2463,24 @@ export function BoardViewer({
             .filter(Boolean)
             .join(" ");
 
-          const finishCardEdit = (content: string, dirty: boolean, restoreBoardFocus: boolean) => {
+          const finishCardEdit = (payload: CardEditCommitPayload, restoreBoardFocus: boolean) => {
             const grownHeight =
               editingCardHeightRef.current?.id === card.id
               && editingCardHeightRef.current.height > card.height
                 ? editingCardHeightRef.current.height
                 : undefined;
             setEditingCardId(null);
+            setEditingReadyCardId(null);
             setEditingCardHeight(null);
-            if (dirty) {
-              const contentChanged = content !== (card.content ?? "");
-              if (contentChanged || grownHeight !== undefined) {
+            if (payload.dirty) {
+              const contentChanged = payload.content !== (card.content ?? "");
+              const titleChanged = payload.title !== undefined && payload.title !== (card.title ?? "");
+              if (contentChanged || titleChanged || grownHeight !== undefined) {
                 commit({
                   type: "update-card-content",
                   id: card.id,
-                  content,
+                  content: payload.content,
+                  ...(titleChanged ? { title: payload.title } : {}),
                   ...(grownHeight !== undefined ? { height: grownHeight } : {}),
                 });
               }
@@ -2275,36 +2509,51 @@ export function BoardViewer({
               style={{ left, top: topPos, width, height }}
             >
               <div className="q-content" inert={!isActive && !isEditing}>
-                {isEditing ? (
-                  <CardTextEditor
-                    key={card.id}
-                    card={card}
-                    theme={theme}
-                    initialClientPoint={editClickPointRef.current}
-                    resolveImage={resolveImage}
-                    onOpenReference={onOpenReference}
-                    registerFlush={flush => {
-                      activeEditorFlushRef.current = flush;
-                    }}
-                    onHeightChange={nextHeight => {
-                      const next = { id: card.id, height: nextHeight };
-                      editingCardHeightRef.current = next;
-                      setEditingCardHeight(prev =>
-                        prev && prev.id === card.id && prev.height === nextHeight ? prev : next,
-                      );
-                    }}
-                    onCommit={(content, dirty, reason) => finishCardEdit(content, dirty, reason === "shortcut")}
-                    onEscape={(content, dirty) => finishCardEdit(content, dirty, true)}
-                  />
-                ) : (
+                {(!isEditing || !editorReady) && (
                   <Body
                     card={card}
                     renderCard={renderCard}
                     theme={theme}
                     resolveImage={resolveImage}
                     onOpenReference={onOpenReference}
+                    collapseStore={collapseStore}
+                    scrollStore={scrollStore}
                     editable={canEditText}
                   />
+                )}
+                {isEditing && (
+                  <div
+                    className="q-editor-handoff"
+                    data-handoff-ready={editorReady ? "true" : "false"}
+                  >
+                    <CardTextEditor
+                      key={card.id}
+                      card={card}
+                      theme={theme}
+                      initialClientPoint={editClickPointRef.current}
+                      focusTitle={editFocusTitleRef.current}
+                      collapseStore={collapseStore}
+                      scrollStore={scrollStore}
+                      selectionStore={selectionStore}
+                      resolveImage={resolveImage}
+                      onOpenReference={onOpenReference}
+                      onReady={() => {
+                        setEditingReadyCardId(prev => (prev === card.id ? prev : card.id));
+                      }}
+                      registerFlush={flush => {
+                        activeEditorFlushRef.current = flush;
+                      }}
+                      onHeightChange={nextHeight => {
+                        const next = { id: card.id, height: nextHeight };
+                        editingCardHeightRef.current = next;
+                        setEditingCardHeight(prev =>
+                          prev && prev.id === card.id && prev.height === nextHeight ? prev : next,
+                        );
+                      }}
+                      onCommit={(payload, reason) => finishCardEdit(payload, reason === "shortcut")}
+                      onEscape={payload => finishCardEdit(payload, true)}
+                    />
+                  </div>
                 )}
               </div>
               {(isActive || isEditing) && canMove && <div className="q-grip" title="Drag to move" />}
@@ -2340,6 +2589,8 @@ export function BoardViewer({
               theme={theme}
               resolveImage={resolveImage}
               onOpenReference={onOpenReference}
+              collapseStore={collapseStore}
+              scrollStore={scrollStore}
               editable={false}
             />
           </div>
@@ -2529,6 +2780,8 @@ export function BoardViewer({
             theme={theme}
             resolveImage={resolveImage}
             onOpenReference={onOpenReference}
+            collapseStore={collapseStore}
+            scrollStore={scrollStore}
             editable={false}
           />
         </div>

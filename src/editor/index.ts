@@ -6,6 +6,58 @@ export {
   type QuipuCardEditorProps,
 } from "./QuipuCardEditor.js";
 export {
+  QuipuDocumentPreview,
+  type QuipuDocumentPreviewProps,
+} from "./QuipuDocumentPreview.js";
+export {
+  QuipuNoteTitle,
+  type QuipuNoteTitleProps,
+} from "./QuipuNoteTitle.js";
+export { normalizeSubmittedNoteTitle } from "./note-title.js";
+export {
+  afterPaint,
+  createBlockNoteHtmlSerializer,
+  defaultQuipuHtmlSerializer,
+  extractBlocksPlainText,
+  observePreviewVisibility,
+  prepareDefaultPreviewHtml,
+  safePreviewExternalHref,
+  safePreviewImageUrl,
+  type BlockNoteHtmlSerializer,
+  type BlockNoteHtmlSerializerOptions,
+  type PreviewHtmlResult,
+} from "./document-preview.js";
+export {
+  BoardScrollStore,
+  applyBoardScroll,
+  bindBoardScroll,
+  boardScrollOffset,
+  defaultBoardScrollStore,
+  pruneBoardScroll,
+  resetBoardScroll,
+  setBoardScrollOffset,
+  type BoardScrollNode,
+} from "./board-scroll.js";
+export {
+  BoardSelectionStore,
+  boardEditorSelection,
+  defaultBoardSelectionStore,
+  pruneBoardSelection,
+  resetBoardSelection,
+  setBoardEditorSelection,
+  type BoardEditorSelection,
+} from "./board-selection.js";
+export {
+  isAnyBoardGesturing,
+  isBoardRootGesturing,
+  setBoardRootGesturing,
+  whenBoardRests,
+} from "./board-gesture.js";
+export {
+  waitForImage,
+  whenEditorImagesReady,
+} from "./image-ready.js";
+export {
   quipuEditorSchema,
   supportedBlockSpecs,
   supportedStyleSpecs,

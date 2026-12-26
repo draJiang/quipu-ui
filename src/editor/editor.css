@@ -169,12 +169,42 @@ img.ProseMirror-separator {
   box-shadow: 0 1px var(--q-accent, var(--board-selection, #0059dc));
 }
 
-/* Card surface lock: eliminate BlockNote's focus gutter shift and trailing click-catcher spacer. */
+/* Shared isomorphic note title bar (readOnly <h1> and editable <textarea> match 1:1). */
+.q-note-title-bar {
+  padding-top: 0.25rem;
+  padding-bottom: 0.75rem;
+}
+.q-note-title-bar[data-note-title-bar="page"] {
+  padding-inline: var(--note-editor-gutter, 54px);
+}
+.q-note-title-heading {
+  display: block;
+  width: 100%;
+  margin: 0 !important;
+  padding: 0;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+.q-note-title-input {
+  border: 0;
+  background: transparent;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+  color: var(--foreground);
+}
+.q-note-title-input::placeholder {
+  color: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
+}
+
+/* Card surface lock: eliminate BlockNote's focus gutter shift and trailing click-catcher spacer.
+   Shared by both QuipuDocumentPreview and QuipuCardEditor so inactive and active layouts match 1:1. */
 .q-card-editor-surface {
   width: 100%;
   min-width: 0;
-  min-height: 100%;
   background: transparent !important;
+}
+.q-card-editor-surface[data-card-editor] {
   cursor: text;
 }
 .q-card-editor-surface .bn-container {
@@ -204,6 +234,27 @@ img.ProseMirror-separator {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.q-card-editor-surface .bn-editor a[href^="#"],
+.q-card-editor-surface .bn-editor a.quipu-reference-chip,
+.q-card-editor-surface .bn-editor [data-reference-href] {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: baseline;
+  gap: 0.25em;
+  border-radius: 0.25rem;
+  background-color: color-mix(in srgb, var(--muted) 70%, transparent);
+  padding: 0 0.25rem;
+  font-size: 0.95em;
+  vertical-align: baseline;
+  color: var(--foreground);
+  text-decoration: none;
+  cursor: pointer;
+}
+.q-card-editor-surface .bn-editor a[href^="#"]:hover,
+.q-card-editor-surface .bn-editor a.quipu-reference-chip:hover,
+.q-card-editor-surface .bn-editor [data-reference-href]:hover {
+  background-color: var(--muted);
+}
 .q-card-editor-surface .bn-editor [data-content-type="codeBlock"] {
   background: var(--muted);
   border-radius: 6px;
@@ -223,4 +274,10 @@ img.ProseMirror-separator {
 .q-card-editor-surface .bn-editor [data-content-type="table"] th,
 .q-card-editor-surface .bn-editor [data-content-type="table"] td {
   border-color: var(--border);
+}
+.q-card-editor-surface .bn-editor [data-content-type="checkListItem"] > div > input {
+  cursor: default;
+}
+.q-card-editor-surface[data-card-editor] .bn-editor [data-content-type="checkListItem"] > div > input {
+  cursor: pointer;
 }

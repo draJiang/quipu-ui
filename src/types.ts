@@ -93,7 +93,7 @@ export type BoardEdit =
   | { type: "recolor-cards"; ids: readonly string[]; color: CardColor }
   | { type: "delete-cards"; ids: readonly string[] }
   | { type: "create-card"; card: Card }
-  | { type: "update-card-content"; id: string; content: string; height?: number }
+  | { type: "update-card-content"; id: string; content: string; title?: string; height?: number }
   | { type: "update-edge"; id: string; patch: EdgePatch }
   | { type: "reconnect-edge"; id: string; source: string; sourceSide: Side; target: string; targetSide: Side }
   | { type: "delete-edges"; ids: readonly string[] }
@@ -157,15 +157,18 @@ export interface DocumentProps {
   theme?: Theme;
   resolveImage?: (src: string) => string | undefined;
   onOpenReference?: (id: string) => void;
+  collapseStore?: import("./editor/bullet-collapse-store.js").BulletCollapseStore;
+  onRendered?: () => void;
 }
 
 export interface CardFrameProps extends Omit<DocumentProps, "content"> {
   card: Card;
+  frameRef?: Ref<HTMLElement>;
   /** Override the card body without replacing focus and gesture handling. */
   children?: ReactNode;
 }
 
-export interface BoardProps extends Omit<DocumentProps, "content"> {
+export interface BoardProps extends Omit<DocumentProps, "content" | "onRendered"> {
   scene: BoardScene;
   /** Controlled. Omitting this callback gives a browse-only board. */
   onChange?: (next: BoardScene, edit: BoardEdit) => void;

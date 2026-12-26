@@ -37,10 +37,28 @@ export type {
   MultiSelectionBarProps,
 } from "./chrome/index.js";
 export {
+  BoardScrollStore,
+  BoardSelectionStore,
+  BulletCollapseStore,
   DEFAULT_CARD_EDITOR_PLACEHOLDER,
   QuipuCardEditor,
+  QuipuDocumentPreview,
+  QuipuNoteTitle,
+  createBlockNoteHtmlSerializer,
+  defaultQuipuHtmlSerializer,
+  normalizeSubmittedNoteTitle,
   parseMarkdownToBlocks,
   serializeBlocksToMarkdown,
+  setBoardRootGesturing,
+  whenBoardRests,
+  whenEditorImagesReady,
+  type BlockNoteHtmlSerializer,
+  type BlockNoteHtmlSerializerOptions,
+  type BoardEditorSelection,
+  type BoardScrollNode,
+  type PreviewHtmlResult,
   type QuipuCardEditorProps,
+  type QuipuDocumentPreviewProps,
+  type QuipuNoteTitleProps,
 } from "./editor/index.js";
 export type * from "./types.js";
