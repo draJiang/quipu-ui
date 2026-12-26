@@ -1,7 +1,7 @@
 "use client";
 
 export { BoardViewer } from "./BoardViewer.js";
-export { CardFrame, DocumentView } from "./DocumentView.js";
+export { CardFrame, DocumentView, hasCardTitleBar } from "./DocumentView.js";
 export {
   CARD_MIN_SIZE,
   GROUP_PAD,

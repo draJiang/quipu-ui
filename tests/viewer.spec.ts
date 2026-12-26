@@ -733,6 +733,89 @@ test("card preview and active editor keep consistent layout, preserve scroll, ed
   expect(activeChipStyle.backgroundColor).toBe(previewChipStyle.backgroundColor);
 });
 
+test("untitled cards and text cards never inject a phantom Untitled header on activation or no-op blur", async ({ page }) => {
+  await page.goto("/");
+  await expect(card(page, "timbre")).toBeVisible();
+  const vp = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+  expect(vp).not.toBeNull();
+
+  await page.evaluate(({ vp }) => {
+    (window as any).__quipuBoardDemo.insertAndSelect({
+      id: "untitled-note-card",
+      kind: "note",
+      content: "Published Essay\n\nMarkdown + linked canvas",
+      x: Math.round(vp.center.x - 120),
+      y: Math.round(vp.center.y - 60),
+      width: 240,
+      height: 110,
+    });
+  }, { vp });
+
+  const untitledNote = card(page, "untitled-note-card");
+  await expect(untitledNote.locator(".bn-block-content").first()).toBeVisible();
+  await expect(untitledNote.locator("[data-note-title-bar]")).toHaveCount(0);
+
+  const beforeTop = await untitledNote.evaluate(el => {
+    const firstBlock = el.querySelector<HTMLElement>(".bn-block-content");
+    return firstBlock ? firstBlock.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+  });
+  expect(beforeTop).not.toBeNull();
+
+  // Click into edit mode: no phantom Untitled title bar, 1:1 body position.
+  const c = await center(untitledNote);
+  await page.mouse.click(c.x, c.y);
+  await expect(untitledNote.getByRole("textbox", { name: "Card text" })).toBeVisible();
+  await expect(untitledNote.locator('[data-handoff-ready="true"]')).toBeVisible();
+  await expect(untitledNote.locator("[data-note-title-bar]")).toHaveCount(0);
+
+  const activeTop = await untitledNote.evaluate(el => {
+    const firstBlock = el.querySelector<HTMLElement>(".bn-block-content");
+    return firstBlock ? firstBlock.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+  });
+  expect(activeTop).not.toBeNull();
+  expect(Math.abs(activeTop! - beforeTop!)).toBeLessThanOrEqual(2);
+
+  // Blur without editing: card must still have no title (never mutated to "Untitled").
+  await page.keyboard.press("Escape");
+  await expect(untitledNote.getByRole("textbox", { name: "Card text" })).toHaveCount(0);
+  await expect(untitledNote.locator("[data-note-title-bar]")).toHaveCount(0);
+  const sceneAfter = await exported(page);
+  expect(sceneAfter.cards.find(item => item.id === "untitled-note-card")?.title).toBeUndefined();
+
+  // Empty-string titled note shows matching muted placeholder color in preview and stays clean on body-only blur.
+  await page.evaluate(({ vp }) => {
+    (window as any).__quipuBoardDemo.insertAndSelect({
+      id: "empty-title-note",
+      kind: "note",
+      title: "",
+      content: "Body text",
+      x: Math.round(vp.center.x + 160),
+      y: Math.round(vp.center.y - 60),
+      width: 240,
+      height: 140,
+    });
+  }, { vp });
+
+  const emptyTitled = card(page, "empty-title-note");
+  const previewTitle = emptyTitled.locator("h1.note-preview-title");
+  await expect(previewTitle).toHaveText("Untitled");
+  await expect(previewTitle).toHaveAttribute("data-empty", "true");
+
+  const bodyBlock = emptyTitled.locator(".bn-block-content").first();
+  await expect(bodyBlock).toBeVisible();
+  const bb = await center(bodyBlock);
+  await page.mouse.click(bb.x, bb.y);
+  await expect(emptyTitled.getByRole("textbox", { name: "Card text" })).toBeVisible();
+  await expect(emptyTitled.getByRole("textbox", { name: "Note title" })).toBeVisible();
+
+  // Escape without editing title or body leaves title as "" instead of mutating to "Untitled".
+  await page.keyboard.press("Escape");
+  await expect(emptyTitled.getByRole("textbox", { name: "Card text" })).toHaveCount(0);
+  const sceneFinal = await exported(page);
+  expect(sceneFinal.cards.find(item => item.id === "empty-title-note")?.title).toBe("");
+});
+
+
 test("BoardHandle focusCard animates camera smoothly in center/reveal modes and applies enter transition", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator(".q-node")).toHaveCount(6);

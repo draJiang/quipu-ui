@@ -33,6 +33,14 @@ export const DocumentView = memo(function DocumentView({
   );
 });
 
+/**
+ * Single source of truth for whether a card displays the H1 note title bar
+ * across inactive preview (`CardFrame`) and active inline editing (`BoardViewer`).
+ */
+export function hasCardTitleBar(card: Pick<CardFrameProps["card"], "kind" | "title">): boolean {
+  return card.kind !== "highlight" && card.kind !== "image" && card.title !== undefined;
+}
+
 export const CardFrame = memo(function CardFrame({
   card,
   theme = "light",
@@ -67,9 +75,11 @@ export const CardFrame = memo(function CardFrame({
           ? <img src={src} alt={card.alt ?? card.title ?? ""} draggable={false} />
           : <span>{card.alt || "Image unavailable"}</span>
         : <>
-          {card.title !== undefined && (card.kind === "highlight"
+          {card.kind === "highlight"
             ? (card.title ? <div className="q-source">{card.title}</div> : null)
-            : <QuipuNoteTitle value={card.title} variant="card" readOnly />)}
+            : hasCardTitleBar(card)
+              ? <QuipuNoteTitle value={card.title ?? ""} variant="card" readOnly />
+              : null}
           {card.quote && <blockquote className="quipu-highlight-quote">{card.quote}</blockquote>}
           {card.content && (
             <DocumentView

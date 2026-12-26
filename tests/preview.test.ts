@@ -4,6 +4,7 @@ import {
   BoardScrollStore,
   BoardSelectionStore,
   applyBoardEdit,
+  hasCardTitleBar,
   normalizeSubmittedNoteTitle,
   setBoardRootGesturing,
   whenBoardRests,
@@ -111,6 +112,18 @@ test("applyBoardEdit update-card-content supports optional title updates", () =>
     content: "Body",
   });
   assert.equal(same, next);
+});
+
+test("hasCardTitleBar matches preview and active editor rules across card kinds", () => {
+  assert.equal(hasCardTitleBar({ kind: "note", title: "My Note" }), true);
+  assert.equal(hasCardTitleBar({ kind: "note", title: "" }), true);
+  assert.equal(hasCardTitleBar({ kind: "note" }), false);
+  assert.equal(hasCardTitleBar({ kind: "text" }), false);
+  assert.equal(hasCardTitleBar({ kind: "text", title: "Pinned Heading" }), true);
+  assert.equal(hasCardTitleBar({ kind: "highlight", title: "Book Source" }), false);
+  assert.equal(hasCardTitleBar({ kind: "image", title: "Cover" }), false);
+  assert.equal(hasCardTitleBar({ kind: "custom", title: "Fallback" }), true);
+  assert.equal(hasCardTitleBar({ kind: "custom" }), false);
 });
 
 test("preview URL and plain-text helpers sanitize unsafe schemes and extract block text", () => {

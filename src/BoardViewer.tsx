@@ -65,7 +65,7 @@ import {
   type Size,
 } from "./engine/types.js";
 import { createStore, linkPreview, paint, syncStoreScene, type LinkStart } from "./board-runtime.js";
-import { CardFrame } from "./DocumentView.js";
+import { CardFrame, hasCardTitleBar } from "./DocumentView.js";
 import {
   BoardScrollStore,
   BoardSelectionStore,
@@ -275,7 +275,7 @@ function CardTextEditor({
   onHeightChange: (nextHeight: number) => void;
   registerFlush: (flush: (() => void) | null) => void;
 }) {
-  const hasEditableTitle = card.kind === "note" || card.title !== undefined;
+  const hasEditableTitle = hasCardTitleBar(card);
   const frameRef = useRef<HTMLElement>(null);
   const titleInputRef = useRef<HTMLTextAreaElement | null>(null);
   const bodyEditorRef = useRef<QuipuBlockNoteEditor | null>(null);
@@ -299,12 +299,13 @@ function CardTextEditor({
   const buildPayload = (overrideMarkdown?: string, overrideBodyDirty?: boolean, overrideTitle?: string): CardEditCommitPayload => {
     const content = overrideMarkdown ?? latestMarkdownRef.current;
     const rawTitle = overrideTitle ?? latestTitleRef.current;
-    const normalizedTitle = hasEditableTitle ? normalizeSubmittedNoteTitle(rawTitle) : undefined;
-    const titleDirty = hasEditableTitle && (dirtyTitleRef.current || (normalizedTitle !== undefined && normalizedTitle !== initialTitleRef.current));
+    const titleEdited = hasEditableTitle && (dirtyTitleRef.current || overrideTitle !== undefined);
+    const normalizedTitle = titleEdited ? normalizeSubmittedNoteTitle(rawTitle) : undefined;
+    const titleDirty = Boolean(titleEdited && normalizedTitle !== initialTitleRef.current);
     const bodyDirty = overrideBodyDirty ?? dirtyBodyRef.current;
     return {
       content,
-      ...(hasEditableTitle ? { title: normalizedTitle } : {}),
+      ...(titleDirty ? { title: normalizedTitle } : {}),
       dirty: Boolean(bodyDirty || titleDirty),
     };
   };

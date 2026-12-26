@@ -161,10 +161,12 @@ export function QuipuNoteTitle({
     : "note-title-heading note-preview-title q-note-title-heading";
 
   if (readOnly) {
+    const trimmed = value.trim();
+    const isEmpty = trimmed.length === 0;
     return (
       <div className={resolvedWrapperClass} data-note-title-bar={variant}>
-        <h1 className={resolvedHeadingClass}>
-          {value.trim() || placeholder}
+        <h1 className={resolvedHeadingClass} data-empty={isEmpty ? "true" : undefined}>
+          {isEmpty ? placeholder : trimmed}
         </h1>
       </div>
     );

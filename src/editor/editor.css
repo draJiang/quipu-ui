@@ -193,6 +193,7 @@ img.ProseMirror-separator {
   outline: none;
   color: var(--foreground);
 }
+.q-note-title-heading[data-empty="true"],
 .q-note-title-input::placeholder {
   color: color-mix(in srgb, var(--muted-foreground) 50%, transparent);
 }
