@@ -55,7 +55,7 @@ export function SharedBoard({ initial }: { initial: BoardScene }) {
 - `DocumentView` 也能单独显示 Markdown。支持 GFM 列表、代码、引用、表格、行内高亮和图片，跳过原始 HTML。`[label](#id)` 调用 `onOpenReference(id)`。图片默认使用给定地址。网站可用 `resolveImage(src)` 映射到允许的资源，返回 undefined 表示不可用。
 - 公开前由导入脚本过滤私有内容、路径、附件和链接。网站下载的是组件 JSON，保留额外字段与资源引用，不能把它当作原始 .canvas 文件或完整离线书库。自定义卡片使用可序列化的 `data`，渲染函数由网站另行提供。
 
-类型定义见 `src/types.ts`。可通过 React ref 使用 `fit()`、`focusCard(id)` 和 `zoomBy(factor)`。可选 `theme="dark"`、`onZoomChange` 与 `onFocusCard`。
+类型定义见 `src/types.ts`。可通过 React ref 使用 `fit()`、`focusCard(id)`、`selectCard(id)`、`getViewport()` 和 `zoomBy(factor)`。可选 `theme="dark"`、`onZoomChange` 与 `onFocusCard`。
 
 ## 交互
 

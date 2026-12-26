@@ -128,9 +128,25 @@ export interface BoardFeatures {
   contextMenu?: boolean;
 }
 
+export interface BoardViewport {
+  /** Visible world rectangle. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** World coordinates at the center of the viewport. */
+  center: { x: number; y: number };
+  /** Current camera zoom factor. */
+  zoom: number;
+}
+
 export interface BoardHandle {
   fit(): void;
   focusCard(id: string): void;
+  /** Select a card (including one added in the same tick) without moving the camera. */
+  selectCard(id: string): void;
+  /** Return the visible world rectangle, center, and zoom, or null before layout. */
+  getViewport(): BoardViewport | null;
   zoomBy(factor: number): void;
   /** Create a new text card at the viewport center (or a specified world point) and enter inline editing. */
   createTextCard(atWorld?: { x: number; y: number }): void;

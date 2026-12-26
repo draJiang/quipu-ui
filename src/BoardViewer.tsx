@@ -321,6 +321,8 @@ export function BoardViewer({
   const editClickPointRef = useRef<Point | undefined>(undefined);
   const activeEditorFlushRef = useRef<(() => void) | null>(null);
   const editingCardHeightRef = useRef<{ id: string; height: number } | null>(null);
+  const pendingSelectCardIdRef = useRef<string | null>(null);
+  const pendingFocusCardIdRef = useRef<string | null>(null);
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<BoardCameraState | null>(null);
@@ -561,6 +563,13 @@ export function BoardViewer({
       focus(pendingEditCardId);
       setEditingCardId(pendingEditCardId);
     }
+    const pendingSelectCardId = pendingSelectCardIdRef.current;
+    if (pendingSelectCardId && scene.cards.some(c => c.id === pendingSelectCardId)) {
+      pendingSelectCardIdRef.current = null;
+      store.setSelectedCards([pendingSelectCardId]);
+      focus(pendingSelectCardId);
+      surface.current?.focus({ preventScroll: true });
+    }
     setActive(id => (id && cards.has(id) ? id : null));
     setReaderCardId(id => (id && cards.has(id) ? id : null));
     setEditingCardId(id => (id && cards.has(id) ? id : null));
@@ -569,6 +578,19 @@ export function BoardViewer({
     setEditingGroupId(id => (id && scene.groups.some(g => g.id === id) ? id : null));
     paintNow();
   }, [scene, cards, focus, paintNow, store]);
+
+  useLayoutEffect(() => {
+    const pendingFocusCardId = pendingFocusCardIdRef.current;
+    if (!pendingFocusCardId || size.width <= 0 || size.height <= 0) return;
+    const card = cards.get(pendingFocusCardId);
+    if (!card) return;
+    pendingFocusCardIdRef.current = null;
+    store.setSelectedCards([pendingFocusCardId]);
+    focus(pendingFocusCardId);
+    setView(fitWorldBounds(card, size, 0.1, 1.4));
+    surface.current?.focus({ preventScroll: true });
+    paintNow();
+  }, [cards, focus, paintNow, size, store]);
 
   useLayoutEffect(() => {
     store.setEditingGroup(editingGroupId);
@@ -742,22 +764,63 @@ export function BoardViewer({
     ref,
     () => ({
       fit() {
+        pendingSelectCardIdRef.current = null;
+        pendingFocusCardIdRef.current = null;
         cancel();
         focus(null);
         store.clearSelection();
         setView(null);
       },
       focusCard(id) {
-        const card = cards.get(id);
-        if (!card) return;
+        pendingSelectCardIdRef.current = null;
         cancel();
+        const card = sceneRef.current.cards.find(c => c.id === id);
+        const currentSize = sizeRef.current;
+        if (!card || currentSize.width <= 0 || currentSize.height <= 0) {
+          pendingFocusCardIdRef.current = id;
+          return;
+        }
+        pendingFocusCardIdRef.current = null;
         store.setSelectedCards([id]);
         focus(id);
-        setView(fitWorldBounds(card, size, 0.1, 1.4));
+        setView(fitWorldBounds(card, currentSize, 0.1, 1.4));
         surface.current?.focus({ preventScroll: true });
+        paintNow();
+      },
+      selectCard(id) {
+        pendingFocusCardIdRef.current = null;
+        cancel();
+        setView(prev => prev ?? cameraRef.current);
+        if (sceneRef.current.cards.some(c => c.id === id)) {
+          pendingSelectCardIdRef.current = null;
+          store.setSelectedCards([id]);
+          focus(id);
+          surface.current?.focus({ preventScroll: true });
+          paintNow();
+        } else {
+          pendingSelectCardIdRef.current = id;
+        }
+      },
+      getViewport() {
+        const currentSize = sizeRef.current;
+        if (currentSize.width <= 0 || currentSize.height <= 0) return null;
+        const currentCamera = cameraRef.current;
+        const rect = visibleWorldRect(currentCamera, currentSize);
+        return {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          center: {
+            x: rect.x + rect.width / 2,
+            y: rect.y + rect.height / 2,
+          },
+          zoom: currentCamera.zoom,
+        };
       },
       zoomBy(factor) {
         if (!Number.isFinite(factor) || factor <= 0) return;
+        pendingFocusCardIdRef.current = null;
         cancel();
         setView(prev => {
           const current = prev ?? fit;
@@ -771,7 +834,7 @@ export function BoardViewer({
         createTextCardAt(target, "center");
       },
     }),
-    [canCreateText, cancel, cards, createTextCardAt, fit, focus, size, store],
+    [canCreateText, cancel, createTextCardAt, fit, focus, paintNow, size, store],
   );
 
   function local(e: { clientX: number; clientY: number }): Point {

@@ -1,4 +1,4 @@
-import { StrictMode, useRef, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Download, Maximize, Minus, Moon, MousePointer2, Plus, Redo2, RotateCcw, Sun, Type, Undo2 } from "lucide-react";
 import { BoardViewer, type BoardCreationTool, type BoardScene, type BoardHandle, type Card } from "@quipu/ui";
@@ -48,6 +48,22 @@ function Demo() {
     setHistory(entries);
     setIndex(entries.length - 1);
   }
+
+  useEffect(() => {
+    const api = {
+      getViewport: () => viewer.current?.getViewport() ?? null,
+      selectCard: (id: string) => viewer.current?.selectCard(id),
+      focusCard: (id: string) => viewer.current?.focusCard(id),
+      insertAndSelect: (card: Card) => {
+        save({ ...scene, cards: [...scene.cards, card] });
+        viewer.current?.selectCard(card.id);
+      },
+    };
+    (window as unknown as { __quipuBoardDemo?: typeof api }).__quipuBoardDemo = api;
+    return () => {
+      delete (window as unknown as { __quipuBoardDemo?: typeof api }).__quipuBoardDemo;
+    };
+  });
 
   return <main className={dark ? "night" : ""}>
     <header>

@@ -594,3 +594,34 @@ test.describe("narrow desktop pane", () => {
     expect(result.cards.at(-1)?.content).toBe("Inline in split pane");
   });
 });
+
+test("BoardHandle getViewport returns visible world rect and selectCard selects a newly inserted card without shifting camera", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".q-node")).toHaveCount(6);
+  const before = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+  expect(before).not.toBeNull();
+  expect(before.width).toBeGreaterThan(0);
+  expect(before.height).toBeGreaterThan(0);
+
+  await page.evaluate((vp) => {
+    (window as any).__quipuBoardDemo.insertAndSelect({
+      id: "inserted-mention",
+      kind: "note",
+      title: "Inserted note",
+      content: "Placed in viewport center",
+      x: Math.round(vp.center.x - 160),
+      y: Math.round(vp.center.y - 90),
+      width: 320,
+      height: 180,
+    });
+  }, before);
+
+  const inserted = card(page, "inserted-mention");
+  await expect(inserted).toBeVisible();
+  await expect(inserted).toHaveClass(/q-active/);
+  const after = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+  expect(after.x).toBeCloseTo(before.x, 1);
+  expect(after.y).toBeCloseTo(before.y, 1);
+  expect(after.zoom).toBeCloseTo(before.zoom, 3);
+});
+
