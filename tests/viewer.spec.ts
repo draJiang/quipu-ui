@@ -309,8 +309,10 @@ test("context menu recolors/duplicates/deletes cards and creates + inline-edits 
   const created = data.cards.at(-1)!;
   expect(created.kind).toBe("text");
   expect(created.content).toBe("## Fresh idea\n\nWith **Markdown** and ==key point==");
-  // Default text card renders transparent borderless frame
+  // Default text card renders a transparent fill but keeps the framed border (Readspace parity)
   await expect(card(page, created.id).locator(".q-frame")).toHaveAttribute("data-color", "default");
+  await expect(card(page, created.id).locator(".q-frame")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await expect(card(page, created.id).locator(".q-frame")).not.toHaveCSS("border-top-color", "rgba(0, 0, 0, 0)");
 
   // Single-click the text card to enter live BlockNote editing immediately (matching Readspace)
   const createdCard = card(page, created.id);
