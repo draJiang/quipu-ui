@@ -36,4 +36,11 @@ export type {
   GroupRenameEditorProps,
   MultiSelectionBarProps,
 } from "./chrome/index.js";
+export {
+  DEFAULT_CARD_EDITOR_PLACEHOLDER,
+  QuipuCardEditor,
+  parseMarkdownToBlocks,
+  serializeBlocksToMarkdown,
+  type QuipuCardEditorProps,
+} from "./editor/index.js";
 export type * from "./types.js";

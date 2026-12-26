@@ -1,6 +1,6 @@
 {
   "name": "@quipu/ui",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "files": [
@@ -21,6 +21,14 @@
     "./document": {
       "types": "./dist/DocumentView.d.ts",
       "import": "./dist/DocumentView.js"
+    },
+    "./editor": {
+      "types": "./dist/editor/index.d.ts",
+      "import": "./dist/editor/index.js"
+    },
+    "./editor.css": {
+      "types": "./dist/editor.css.d.ts",
+      "default": "./dist/editor.css"
     },
     "./chrome": {
       "types": "./dist/chrome/index.d.ts",
@@ -45,7 +53,10 @@
     "react-dom": "^19.0.0"
   },
   "dependencies": {
+    "@blocknote/core": "^0.57.1",
+    "@blocknote/react": "^0.57.1",
     "@radix-ui/react-dropdown-menu": "^2.1.16",
+    "@tiptap/pm": "^3.35.3",
     "lucide-react": "^0.545.0 || ^1.0.0",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1"
@@ -64,14 +75,14 @@
     "url": "git+https://github.com/draJiang/quipu-ui.git"
   },
   "devDependencies": {
-    "react": "19.3.1",
-    "react-dom": "19.3.1",
     "@playwright/test": "1.64.1",
     "@types/node": "24.10.0",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "postcss": "8.5.32",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "7.0.2",
-    "vite": "8.3.6",
-    "postcss": "8.5.32"
+    "vite": "8.3.6"
   }
 }

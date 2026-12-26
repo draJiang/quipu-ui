@@ -39,28 +39,11 @@
 .q-frame .quipu-highlight-quote { --highlight-bar-color: #e8b235; margin: 0 0 .75rem; }
 .q-text-placeholder {
   color: var(--muted-foreground);
-  opacity: .6;
-  font-size: .875rem;
+  opacity: .55;
+  font-size: var(--doc-body-size, 1rem);
+  line-height: var(--doc-body-leading, 1.5);
+  padding: 3px 0;
   user-select: none;
-}
-.q-card-editor {
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  margin: 0;
-  border: 0;
-  outline: none;
-  resize: none;
-  background: transparent;
-  color: inherit;
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-}
-.q-card-editor::placeholder {
-  color: var(--muted-foreground);
-  opacity: .65;
 }
 .q-document { overflow-wrap: anywhere }
 .q-document .bn-editor > :first-child { margin-top: 0 }

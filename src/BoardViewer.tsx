@@ -63,11 +63,13 @@ import {
 } from "./engine/types.js";
 import { createStore, linkPreview, paint, syncStoreScene, type LinkStart } from "./board-runtime.js";
 import { CardFrame } from "./DocumentView.js";
+import { DEFAULT_CARD_EDITOR_PLACEHOLDER, QuipuCardEditor } from "./editor/index.js";
 import { applyBoardEdit, computeGroupFrame, nextGroupName } from "./scene.js";
 import type { BoardEdit, BoardProps, BoardScene, Card, Edge, Side } from "./types.js";
 
 const SIDES: readonly Side[] = ["top", "right", "bottom", "left"];
 const DEFAULT_TEXT_CARD_SIZE = { width: 320, height: 96 };
+const CARD_AUTO_HEIGHT_MAX = 800;
 const DUPLICATE_OFFSET_WORLD = 28;
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -191,7 +193,7 @@ const Body = memo(function Body({
   const custom = renderCard?.(card);
   const emptyTextPlaceholder =
     custom === undefined && editable && card.kind === "text" && !(card.content ?? "").trim() ? (
-      <div className="q-text-placeholder">Double-click to edit</div>
+      <div className="q-text-placeholder">{DEFAULT_CARD_EDITOR_PLACEHOLDER}</div>
     ) : undefined;
   return (
     <CardFrame card={card} theme={theme} resolveImage={resolveImage} onOpenReference={onOpenReference}>
@@ -203,57 +205,77 @@ const Body = memo(function Body({
 function CardTextEditor({
   card,
   theme,
+  initialClientPoint,
+  resolveImage,
+  onOpenReference,
   onCommit,
-  onCancel,
+  onEscape,
+  onHeightChange,
+  registerFlush,
 }: {
   card: Card;
   theme: "light" | "dark";
-  onCommit: (content: string) => void;
-  onCancel: () => void;
+  initialClientPoint?: { x: number; y: number };
+  resolveImage?: BoardProps["resolveImage"];
+  onOpenReference?: BoardProps["onOpenReference"];
+  onCommit: (content: string, dirty: boolean, reason?: "blur" | "shortcut") => void;
+  onEscape: (content: string, dirty: boolean) => void;
+  onHeightChange: (nextHeight: number) => void;
+  registerFlush: (flush: (() => void) | null) => void;
 }) {
-  const [draft, setDraft] = useState(card.content ?? "");
-  const committed = useRef(false);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const latestMarkdownRef = useRef(card.content ?? "");
+  const dirtyRef = useRef(false);
+  const finishedRef = useRef(false);
+
+  const handleCommit = useCallback((markdown: string, dirty: boolean, reason?: "blur" | "shortcut") => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onCommit(markdown, dirty, reason);
+  }, [onCommit]);
+
+  const handleEscape = useCallback((markdown: string, dirty: boolean) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onEscape(markdown, dirty);
+  }, [onEscape]);
 
   useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.focus({ preventScroll: true });
-    const len = el.value.length;
-    el.setSelectionRange(len, len);
-  }, []);
-
-  const commit = (value: string) => {
-    if (committed.current) return;
-    committed.current = true;
-    onCommit(value);
-  };
+    registerFlush(() => handleCommit(latestMarkdownRef.current, dirtyRef.current));
+    return () => registerFlush(null);
+  }, [handleCommit, registerFlush]);
 
   return (
-    <CardFrame card={card} theme={theme}>
-      <textarea
-        ref={textareaRef}
-        data-card-editor=""
-        aria-label="Card text"
-        placeholder="Write Markdown..."
-        value={draft}
-        className="q-card-editor nodrag nopan nowheel"
-        onChange={event => setDraft(event.target.value)}
-        onPointerDown={event => event.stopPropagation()}
-        onDoubleClick={event => event.stopPropagation()}
-        onKeyDown={event => {
-          event.stopPropagation();
-          if (event.nativeEvent.isComposing || event.key === "Process") return;
-          if (event.key === "Escape") {
-            event.preventDefault();
-            committed.current = true;
-            onCancel();
-          } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            event.currentTarget.blur();
+    <CardFrame card={card} theme={theme} resolveImage={resolveImage} onOpenReference={onOpenReference}>
+      {card.title ? (
+        <h1 ref={titleRef} className="note-preview-title">
+          {card.title}
+        </h1>
+      ) : null}
+      <QuipuCardEditor
+        initialMarkdown={card.content ?? ""}
+        theme={theme}
+        ariaLabel="Card text"
+        placeholder={DEFAULT_CARD_EDITOR_PLACEHOLDER}
+        initialClientPoint={initialClientPoint}
+        resolveImage={resolveImage}
+        onOpenReference={onOpenReference}
+        onChange={markdown => {
+          dirtyRef.current = true;
+          latestMarkdownRef.current = markdown;
+        }}
+        onCommit={handleCommit}
+        onEscape={handleEscape}
+        onContentHeightChange={contentHeight => {
+          const titleEl = titleRef.current;
+          const titleExtra = titleEl ? titleEl.offsetHeight + 16 : 0;
+          // 32px vertical frame padding (1rem top + 1rem bottom) + 2px border.
+          const desired = Math.ceil(contentHeight + titleExtra + 34);
+          const clamped = Math.max(card.height, Math.min(CARD_AUTO_HEIGHT_MAX, desired));
+          if (clamped > card.height) {
+            onHeightChange(clamped);
           }
         }}
-        onBlur={event => commit(event.currentTarget.value)}
       />
     </CardFrame>
   );
@@ -296,6 +318,9 @@ export function BoardViewer({
   const pendingSelectGroupIdRef = useRef<string | null>(null);
   const pendingEditGroupIdRef = useRef<string | null>(null);
   const pendingEditCardIdRef = useRef<string | null>(null);
+  const editClickPointRef = useRef<Point | undefined>(undefined);
+  const activeEditorFlushRef = useRef<(() => void) | null>(null);
+  const editingCardHeightRef = useRef<{ id: string; height: number } | null>(null);
 
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<BoardCameraState | null>(null);
@@ -308,6 +333,8 @@ export function BoardViewer({
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [editingCardHeight, setEditingCardHeight] = useState<{ id: string; height: number } | null>(null);
+  editingCardHeightRef.current = editingCardHeight;
   const [contextMenu, setContextMenu] = useState<BoardContextMenuSession | null>(null);
   const [cursor, setCursor] = useState<string>("default");
 
@@ -528,6 +555,8 @@ export function BoardViewer({
     const pendingEditCardId = pendingEditCardIdRef.current;
     if (pendingEditCardId && scene.cards.some(c => c.id === pendingEditCardId)) {
       pendingEditCardIdRef.current = null;
+      editClickPointRef.current = undefined;
+      setEditingCardHeight(null);
       store.setSelectedCards([pendingEditCardId]);
       focus(pendingEditCardId);
       setEditingCardId(pendingEditCardId);
@@ -535,6 +564,7 @@ export function BoardViewer({
     setActive(id => (id && cards.has(id) ? id : null));
     setReaderCardId(id => (id && cards.has(id) ? id : null));
     setEditingCardId(id => (id && cards.has(id) ? id : null));
+    setEditingCardHeight(prev => (prev && cards.has(prev.id) ? prev : null));
     setEditingEdgeId(id => (id && scene.edges.some(e => e.id === id) ? id : null));
     setEditingGroupId(id => (id && scene.groups.some(g => g.id === id) ? id : null));
     paintNow();
@@ -1215,12 +1245,13 @@ export function BoardViewer({
 
     const hit = store.hitTestPoint(start, camera);
 
-    // If pointer hits inside an active card's readable body (not a link dot, resize handle, or drag grip),
-    // let text selection / link clicks / scrolling work natively (double-click is handled in onDoubleClick).
+    // If pointer hits inside an active/editing card's body (not a link dot, resize handle, or drag grip),
+    // let ProseMirror editing / text selection / link clicks / scrolling work natively.
     if (
       hit.kind === "card"
-      && active === hit.cardId
-      && target.closest(".q-active .q-frame")
+      && (active === hit.cardId || editingCardId === hit.cardId)
+      && target.closest(".q-active .q-frame, .q-editing .q-frame")
+      && !target.closest(".q-grip")
       && !e.shiftKey
       && !armed
       && !pair
@@ -1228,8 +1259,10 @@ export function BoardViewer({
       return;
     }
 
-    // Dismiss any active inline card editor when clicking outside it.
+    // Commit and dismiss any active inline card editor when interacting outside it
+    // (including grabbing the card's drag grip, resize border, link dot, or blank canvas).
     if (editingCardId) {
+      activeEditorFlushRef.current?.();
       (document.activeElement as HTMLElement | null)?.blur?.();
     }
 
@@ -1636,11 +1669,21 @@ export function BoardViewer({
           if (next.has(g.card.id)) next.delete(g.card.id);
           else next.add(g.card.id);
           focus(null);
+          setEditingCardId(null);
+          setEditingCardHeight(null);
           store.setSelectedCards(next);
         } else {
           store.setSelectedCards([g.card.id]);
           focus(g.card.id);
-          if (narrow && e.pointerType === "touch") setReaderCardId(g.card.id);
+          if (narrow && coarsePointer && e.pointerType === "touch") {
+            setReaderCardId(g.card.id);
+          } else if (canEditText && (g.card.kind === "text" || g.card.kind === "note")) {
+            setEditingEdgeId(null);
+            setEditingGroupId(null);
+            editClickPointRef.current = { x: e.clientX, y: e.clientY };
+            setEditingCardHeight(null);
+            setEditingCardId(g.card.id);
+          }
         }
       } else if (canMove) {
         g.modifiers = modifiers(e);
@@ -1818,9 +1861,12 @@ export function BoardViewer({
       }
       if (editingCardId || editingEdgeId || editingGroupId) {
         e.preventDefault();
+        if (editingCardId) activeEditorFlushRef.current?.();
         setEditingCardId(null);
+        setEditingCardHeight(null);
         setEditingEdgeId(null);
         setEditingGroupId(null);
+        focus(null);
         surface.current?.focus({ preventScroll: true });
         return;
       }
@@ -2037,10 +2083,12 @@ export function BoardViewer({
 
     if (hit.kind === "card" && canEditText) {
       const card = cards.get(hit.cardId);
-      if (card && (card.kind === "text" || card.kind === "note")) {
+      if (card && (card.kind === "text" || card.kind === "note") && editingCardId !== card.id) {
         e.preventDefault();
         setEditingEdgeId(null);
         setEditingGroupId(null);
+        editClickPointRef.current = { x: e.clientX, y: e.clientY };
+        setEditingCardHeight(null);
         store.setSelectedCards([card.id]);
         focus(card.id);
         setEditingCardId(card.id);
@@ -2103,9 +2151,11 @@ export function BoardViewer({
           const left = live?.x ?? card.x;
           const topPos = live?.y ?? card.y;
           const width = live?.width ?? card.width;
-          const height = live?.height ?? card.height;
-          const isActive = active === card.id;
           const isEditing = editingCardId === card.id;
+          const height =
+            live?.height
+            ?? (isEditing && editingCardHeight?.id === card.id ? editingCardHeight.height : card.height);
+          const isActive = active === card.id;
           const isSelected = chrome.selectedCardIds.has(card.id);
           const isArmed = armed?.nodeId === card.id || pair?.source === card.id;
           const name = card.title || card.alt || card.id;
@@ -2118,6 +2168,37 @@ export function BoardViewer({
           ]
             .filter(Boolean)
             .join(" ");
+
+          const finishCardEdit = (content: string, dirty: boolean, restoreBoardFocus: boolean) => {
+            const grownHeight =
+              editingCardHeightRef.current?.id === card.id
+              && editingCardHeightRef.current.height > card.height
+                ? editingCardHeightRef.current.height
+                : undefined;
+            setEditingCardId(null);
+            setEditingCardHeight(null);
+            if (dirty) {
+              const contentChanged = content !== (card.content ?? "");
+              if (contentChanged || grownHeight !== undefined) {
+                commit({
+                  type: "update-card-content",
+                  id: card.id,
+                  content,
+                  ...(grownHeight !== undefined ? { height: grownHeight } : {}),
+                });
+              }
+            }
+            if (restoreBoardFocus) {
+              focus(null);
+              surface.current?.focus({ preventScroll: true });
+            } else {
+              queueMicrotask(() => {
+                if (!document.activeElement || document.activeElement === document.body) {
+                  surface.current?.focus({ preventScroll: true });
+                }
+              });
+            }
+          };
 
           return (
             <div
@@ -2136,21 +2217,21 @@ export function BoardViewer({
                     key={card.id}
                     card={card}
                     theme={theme}
-                    onCommit={content => {
-                      setEditingCardId(null);
-                      if (content !== (card.content ?? "")) {
-                        commit({ type: "update-card-content", id: card.id, content });
-                      }
-                      queueMicrotask(() => {
-                        if (!document.activeElement || document.activeElement === document.body) {
-                          surface.current?.focus({ preventScroll: true });
-                        }
-                      });
+                    initialClientPoint={editClickPointRef.current}
+                    resolveImage={resolveImage}
+                    onOpenReference={onOpenReference}
+                    registerFlush={flush => {
+                      activeEditorFlushRef.current = flush;
                     }}
-                    onCancel={() => {
-                      setEditingCardId(null);
-                      surface.current?.focus({ preventScroll: true });
+                    onHeightChange={nextHeight => {
+                      const next = { id: card.id, height: nextHeight };
+                      editingCardHeightRef.current = next;
+                      setEditingCardHeight(prev =>
+                        prev && prev.id === card.id && prev.height === nextHeight ? prev : next,
+                      );
                     }}
+                    onCommit={(content, dirty, reason) => finishCardEdit(content, dirty, reason === "shortcut")}
+                    onEscape={(content, dirty) => finishCardEdit(content, dirty, true)}
                   />
                 ) : (
                   <Body
@@ -2163,7 +2244,7 @@ export function BoardViewer({
                   />
                 )}
               </div>
-              {isActive && !isEditing && canMove && <div className="q-grip" title="Drag to move" />}
+              {(isActive || isEditing) && canMove && <div className="q-grip" title="Drag to move" />}
               {canConnect && !pair && SIDES.map(side => (
                 <button
                   type="button"

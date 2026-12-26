@@ -1,0 +1,226 @@
+/* Shared BlockNote / ProseMirror editor surface styles (host-agnostic, no Tailwind required). */
+
+/* Static ProseMirror core rules (with TipTap injectCSS: false) so mounting/unmounting
+   an editor never injects or removes <style> elements in document.head. */
+.ProseMirror {
+  position: relative;
+  word-wrap: break-word;
+  white-space: pre-wrap;
+  white-space: break-spaces;
+  -webkit-font-variant-ligatures: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0;
+  outline: none;
+}
+.ProseMirror [contenteditable="false"] {
+  white-space: normal;
+}
+.ProseMirror [contenteditable="false"] [contenteditable="true"] {
+  white-space: pre-wrap;
+}
+.ProseMirror pre {
+  white-space: pre-wrap;
+}
+img.ProseMirror-separator {
+  display: inline !important;
+  border: none !important;
+  margin: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.ProseMirror-gapcursor {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  margin: 0;
+}
+.ProseMirror-gapcursor:after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: -2px;
+  width: 20px;
+  border-top: 1px solid currentColor;
+  animation: ProseMirror-cursor-blink 1.1s steps(2, start) infinite;
+}
+@keyframes ProseMirror-cursor-blink {
+  to {
+    visibility: hidden;
+  }
+}
+.ProseMirror-hideselection *::selection {
+  background: transparent;
+}
+.ProseMirror-hideselection *::-moz-selection {
+  background: transparent;
+}
+.ProseMirror-hideselection * {
+  caret-color: transparent;
+}
+.ProseMirror-focused .ProseMirror-gapcursor {
+  display: block;
+}
+
+/* Static BlockNote placeholder rules (replacing BlockNote's per-editor dynamic <style>). */
+.bn-editor[data-static-placeholder] .bn-block-content[data-is-empty-and-focused]:has(.ProseMirror-trailingBreak:only-child)::after {
+  content: attr(data-placeholder);
+  color: var(--muted-foreground);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.bn-editor[data-static-placeholder] .bn-block-content[data-content-type="heading"]:has(.ProseMirror-trailingBreak:only-child)::after {
+  content: "Heading";
+}
+.bn-editor[data-static-placeholder] .bn-block-content[data-content-type="toggleListItem"]:has(.ProseMirror-trailingBreak:only-child)::after {
+  content: "Toggle";
+}
+.bn-editor[data-static-placeholder] .bn-block-content[data-content-type="bulletListItem"]:has(.ProseMirror-trailingBreak:only-child)::after,
+.bn-editor[data-static-placeholder] .bn-block-content[data-content-type="numberedListItem"]:has(.ProseMirror-trailingBreak:only-child)::after,
+.bn-editor[data-static-placeholder] .bn-block-content[data-content-type="checkListItem"]:has(.ProseMirror-trailingBreak:only-child)::after {
+  content: "List";
+}
+
+/* Theme tokens for BlockNoteViewRaw inside light/dark surfaces. */
+.q-card-editor-surface,
+.q-card-editor-surface .bn-container,
+.q-card-editor-surface .bn-container[data-color-scheme="light"],
+.q-card-editor-surface .bn-container[data-color-scheme="dark"] {
+  --bn-colors-editor-background: transparent;
+  --bn-colors-editor-text: var(--foreground);
+  --bn-colors-menu-background: var(--q-bg, #ffffff);
+  --bn-colors-menu-text: var(--foreground);
+  --bn-colors-tooltip-background: var(--q-bg, #ffffff);
+  --bn-colors-tooltip-text: var(--foreground);
+  --bn-colors-hovered-background: var(--muted);
+  --bn-colors-hovered-text: var(--foreground);
+  --bn-colors-selected-background: var(--muted);
+  --bn-colors-selected-text: var(--foreground);
+  --bn-colors-disabled-background: transparent;
+  --bn-colors-disabled-text: var(--muted-foreground);
+  --bn-colors-border: var(--border);
+  --bn-colors-side-menu: var(--muted-foreground);
+  --bn-font-family: var(--quipu-font-sans);
+  --bn-border-radius: 6px;
+}
+
+.q-ui[data-theme="dark"] {
+  --list-bullet-alpha: 52%;
+  --list-bullet-ring-alpha: 60%;
+  --list-bullet-square-alpha: 48%;
+  --list-bullet-hover-alpha: 84%;
+  --list-bullet-hover-halo: color-mix(in srgb, currentColor 14%, transparent);
+  --list-bullet-collapsed-halo: color-mix(in srgb, currentColor 21%, transparent);
+  --list-bullet-collapsed-hover-halo: color-mix(in srgb, currentColor 28%, transparent);
+  --list-number-color: color-mix(in srgb, currentColor 56%, transparent);
+  --list-guide-color: color-mix(in srgb, var(--foreground) 14%, transparent);
+  --list-guide-hover-color: color-mix(in srgb, var(--foreground) 26%, transparent);
+}
+
+/* Collapsible bullet markers & hover halos (matches Readspace desktop editor). */
+.bn-editor[contenteditable="true"] .bn-block-outer:not([data-prev-type]) > .bn-block > .bn-block-content[data-content-type="bulletListItem"]:hover::before {
+  color: color-mix(in srgb, var(--foreground) var(--list-bullet-hover-alpha), transparent);
+}
+.bn-editor .bn-block-outer[data-bullet-collapsed="true"] > .bn-block > .bn-block-group {
+  display: none !important;
+}
+.bn-editor .bn-block-outer[data-bullet-collapsible="true"] > .bn-block,
+.bn-editor .bn-block-outer[data-bullet-collapsed="true"] > .bn-block {
+  position: relative;
+  isolation: isolate;
+}
+.bn-editor .bn-block-outer[data-bullet-collapsible="true"] > .bn-block::before,
+.bn-editor .bn-block-outer[data-bullet-collapsed="true"] > .bn-block::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: calc(var(--bn-bullet-pad-top, 3px) + 0.75em);
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  background-color: transparent;
+  pointer-events: none;
+  z-index: -1;
+  transition: background-color 120ms ease;
+}
+.bn-editor .bn-block-outer[data-bullet-collapsed="true"] > .bn-block::before {
+  background-color: var(--list-bullet-collapsed-halo);
+}
+.bn-editor[contenteditable="true"] .bn-block-outer[data-bullet-collapsible="true"][data-bullet-marker-hover="true"] > .bn-block::before {
+  background-color: var(--list-bullet-hover-halo);
+}
+.bn-editor[contenteditable="true"] .bn-block-outer[data-bullet-collapsed="true"][data-bullet-marker-hover="true"] > .bn-block::before {
+  background-color: var(--list-bullet-collapsed-hover-halo);
+}
+.bn-editor[contenteditable="true"] .bn-block-outer[data-bullet-collapsible="true"][data-bullet-marker-hover="true"] > .bn-block > .bn-block-content[data-content-type="bulletListItem"] {
+  cursor: pointer;
+}
+.bn-editor .bn-block-outer[data-bullet-collapsed="true"] > .bn-block > .bn-block-content[data-content-type="bulletListItem"]::before,
+.bn-editor[contenteditable="true"] .bn-block-outer[data-bullet-collapsible="true"][data-bullet-marker-hover="true"] > .bn-block > .bn-block-content[data-content-type="bulletListItem"]::before {
+  color: color-mix(in srgb, var(--foreground) var(--list-bullet-hover-alpha), transparent);
+}
+.bn-editor[contenteditable="true"] .bn-block-group .bn-block:not(:has(.bn-toggle-wrapper)):hover > .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])::before {
+  border-left-color: var(--list-guide-hover-color);
+}
+
+/* Selected divider highlight. */
+.bn-editor.ProseMirror-focused :is(.ProseMirror-selectednode[data-content-type="divider"], .ProseMirror-selectednode > [data-content-type="divider"]) > hr {
+  border-top-color: var(--q-accent, var(--board-selection, #0059dc));
+  box-shadow: 0 1px var(--q-accent, var(--board-selection, #0059dc));
+}
+
+/* Card surface lock: eliminate BlockNote's focus gutter shift and trailing click-catcher spacer. */
+.q-card-editor-surface {
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+  background: transparent !important;
+  cursor: text;
+}
+.q-card-editor-surface .bn-container {
+  background: transparent !important;
+}
+.q-card-editor-surface .bn-editor {
+  padding-inline: 0 !important;
+  padding-block: 0 !important;
+  min-height: 1.5em;
+  background: transparent !important;
+  font-size: var(--doc-body-size, 1rem);
+  line-height: var(--doc-body-leading, 1.5);
+  transition: none !important;
+}
+.q-card-editor-surface .bn-block-content {
+  transition: none !important;
+}
+.q-card-editor-surface .bn-block-content::before {
+  margin-right: 0 !important;
+  transition: none !important;
+}
+.q-card-editor-surface .bn-trailing-block {
+  display: none;
+}
+.q-card-editor-surface .bn-editor a {
+  color: var(--q-link, #2563eb);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.q-card-editor-surface .bn-editor [data-content-type="codeBlock"] {
+  background: var(--muted);
+  border-radius: 6px;
+}
+.q-card-editor-surface .bn-editor [data-content-type="codeBlock"] pre {
+  color: var(--foreground);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.88em;
+}
+.q-card-editor-surface .bn-editor [data-content-type="quote"] blockquote {
+  border-left: 2px solid var(--border);
+  color: inherit;
+}
+.q-card-editor-surface .bn-editor [data-content-type="divider"] hr {
+  border-top: 1px solid var(--border);
+}
+.q-card-editor-surface .bn-editor [data-content-type="table"] th,
+.q-card-editor-surface .bn-editor [data-content-type="table"] td {
+  border-color: var(--border);
+}

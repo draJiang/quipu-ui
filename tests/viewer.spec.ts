@@ -295,24 +295,35 @@ test("context menu recolors/duplicates/deletes cards and creates + inline-edits 
 
   const editor = page.getByRole("textbox", { name: "Card text" });
   await expect(editor).toBeVisible();
-  await editor.fill("## Fresh idea\nWith **Markdown**");
-  await editor.press("Control+Enter");
+  await editor.click();
+  await page.keyboard.type("## Fresh idea");
+  await expect(editor.locator('[data-content-type="heading"][data-level="2"]')).toContainText("Fresh idea");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("With **Markdown** and ==key point==");
+  await expect(editor.locator("strong")).toHaveText("Markdown");
+  await expect(editor.locator("mark")).toHaveText("key point");
+  await page.keyboard.press("Control+Enter");
   await expect(editor).toHaveCount(0);
 
   data = await exported(page);
   const created = data.cards.at(-1)!;
   expect(created.kind).toBe("text");
-  expect(created.content).toBe("## Fresh idea\nWith **Markdown**");
+  expect(created.content).toBe("## Fresh idea\n\nWith **Markdown** and ==key point==");
   // Default text card renders transparent borderless frame
   await expect(card(page, created.id).locator(".q-frame")).toHaveAttribute("data-color", "default");
 
-  // Double-click the text card to re-edit its Markdown content
+  // Single-click the text card to enter live BlockNote editing immediately (matching Readspace)
   const createdCard = card(page, created.id);
   const cp = await center(createdCard);
-  await page.mouse.dblclick(cp.x, cp.y);
+  await page.mouse.click(cp.x, cp.y);
   await expect(editor).toBeVisible();
-  await editor.fill("Updated note");
-  await editor.press("Control+Enter");
+  // First Ctrl+A selects the current block; second Ctrl+A selects the entire card document.
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.type("Updated note");
+  await page.keyboard.press("Control+Enter");
+  await expect(editor).toHaveCount(0);
   data = await exported(page);
   expect(data.cards.find(c => c.id === created.id)?.content).toBe("Updated note");
 
@@ -322,14 +333,16 @@ test("context menu recolors/duplicates/deletes cards and creates + inline-edits 
   data = await exported(page);
   expect(data.cards.some(c => c.id === created.id)).toBe(false);
 
-  // Double-click blank canvas creates a text card and opens inline editor
+  // Double-click blank canvas creates a text card and opens inline BlockNote editor
   await page.mouse.dblclick(blankX, blankY);
   await expect(editor).toBeVisible();
-  await editor.fill("From double-click");
-  await editor.press("Control+Enter");
+  await page.keyboard.type("From double-click");
+  await page.keyboard.press("Escape");
   await expect(editor).toHaveCount(0);
   await expect(page.locator(".q-node")).toHaveCount(7);
-  // Focus returns to board so Backspace immediately deletes the newly created card
+  expect((await exported(page)).cards.at(-1)?.content).toBe("From double-click");
+  // Focus returns to board with the card selected so Backspace immediately deletes it
+  await page.locator(".q-board").focus();
   await page.keyboard.press("Backspace");
   await expect(page.locator(".q-node")).toHaveCount(6);
   data = await exported(page);
@@ -341,10 +354,52 @@ test("context menu recolors/duplicates/deletes cards and creates + inline-edits 
   await page.mouse.click(blankX, blankY);
   await expect(editor).toBeVisible();
   await expect(tool(page, "Select")).toHaveAttribute("aria-pressed", "true");
-  await editor.fill("From toolbar");
-  await editor.press("Control+Enter");
+  await page.keyboard.type("From toolbar");
+  await page.keyboard.press("Control+Enter");
   data = await exported(page);
   expect(data.cards.at(-1)?.content).toBe("From toolbar");
+});
+
+test("single-click editor preserves untouched undo history, supports nested Tab lists, divider continuation, and auto-height", async ({ page }) => {
+  await page.goto("/");
+  const note = card(page, "note");
+  const noteCenter = await center(note);
+
+  // Clicking a card enters live BlockNote editing; pressing Escape without editing leaves Undo disabled
+  await page.mouse.click(noteCenter.x, noteCenter.y);
+  const editor = page.getByRole("textbox", { name: "Card text" });
+  await expect(editor).toBeVisible();
+  await expect(note.locator("h1.note-preview-title")).toHaveText("Sound waves");
+  await expect(editor.locator("mark")).toHaveText("air pressure");
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  await expect(tool(page, "Undo")).toBeDisabled();
+
+  // Create a new card and verify nested bullets (Tab indent), divider caret continuation, and auto-height growth
+  const waveBox = (await card(page, "wave").boundingBox())!;
+  const expBox = (await card(page, "experiment").boundingBox())!;
+  await page.mouse.dblclick(waveBox.x + 20, (waveBox.y + waveBox.height + expBox.y) / 2 - 20);
+  await expect(editor).toBeVisible();
+  await page.keyboard.type("- Parent");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("Child");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("---");
+  await page.keyboard.type("After divider");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Line 4");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Line 5");
+  await page.keyboard.press("Control+Enter");
+  await expect(editor).toHaveCount(0);
+
+  const data = await exported(page);
+  const created = data.cards.at(-1)!;
+  expect(created.content).toBe("- Parent\n  - Child\n\n---\n\nAfter divider\n\nLine 4\n\nLine 5");
+  expect(created.height).toBeGreaterThan(96);
 });
 
 test("resizing a selected card updates width and height in exported scene", async ({ page }) => {
