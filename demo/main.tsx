@@ -52,11 +52,16 @@ function Demo() {
   useEffect(() => {
     const api = {
       getViewport: () => viewer.current?.getViewport() ?? null,
-      selectCard: (id: string) => viewer.current?.selectCard(id),
-      focusCard: (id: string) => viewer.current?.focusCard(id),
-      insertAndSelect: (card: Card) => {
+      selectCard: (id: string, options?: { enter?: boolean }) => viewer.current?.selectCard(id, options),
+      focusCard: (id: string, options?: Parameters<BoardHandle["focusCard"]>[1]) =>
+        viewer.current?.focusCard(id, options),
+      insertAndSelect: (card: Card, options?: { enter?: boolean }) => {
         save({ ...scene, cards: [...scene.cards, card] });
-        viewer.current?.selectCard(card.id);
+        viewer.current?.selectCard(card.id, options);
+      },
+      insertAndFocus: (card: Card, options?: Parameters<BoardHandle["focusCard"]>[1]) => {
+        save({ ...scene, cards: [...scene.cards, card] });
+        viewer.current?.focusCard(card.id, options);
       },
     };
     (window as unknown as { __quipuBoardDemo?: typeof api }).__quipuBoardDemo = api;

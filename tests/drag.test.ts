@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DragResolver } from "@quipu/ui/engine/drag";
 import { BoardSceneStore } from "@quipu/ui/engine/scene-store";
-import { clampCameraCoordinate, clampZoom } from "@quipu/ui/engine/camera";
+import { centerWorldRect, clampCameraCoordinate, clampZoom } from "@quipu/ui/engine/camera";
 
 test("equal gaps and edge alignment use screen-space tolerance at different zooms", () => {
   const cards = [100, 460, 280].map((x, i) => ({
@@ -31,4 +31,27 @@ test("equal gaps and edge alignment use screen-space tolerance at different zoom
 test("viewport bounds continue to clamp invalid and out-of-range values", () => {
   assert.deepEqual([0, .01, 2.5, Infinity].map(z => clampZoom(z)), [1, .1, 2, 1]);
   assert.deepEqual([-1e9, NaN, 1e9].map(x => clampCameraCoordinate(x)), [-1e7, 0, 1e7]);
+});
+
+test("centerWorldRect preserves zoom when card fits and zooms out only on overflow", () => {
+  const fitCam = centerWorldRect(
+    { x: 0, y: 0, zoom: 0.9 },
+    { x: 100, y: 200, width: 320, height: 220 },
+    { width: 800, height: 600 },
+    32,
+  );
+  assert.equal(fitCam.zoom, 0.9);
+  assert.equal(fitCam.x, 400 - (100 + 160) * 0.9);
+  assert.equal(fitCam.y, 300 - (200 + 110) * 0.9);
+
+  const overflowCam = centerWorldRect(
+    { x: 0, y: 0, zoom: 1.2 },
+    { x: 0, y: 0, width: 600, height: 500 },
+    { width: 400, height: 364 },
+    32,
+  );
+  // Usable size: 336 x 300 -> zoom = min(1.2, 336/600=0.56, 300/500=0.6) = 0.56
+  assert.ok(Math.abs(overflowCam.zoom - 0.56) < 1e-6);
+  assert.ok(Math.abs(overflowCam.x - (200 - 300 * 0.56)) < 1e-6);
+  assert.ok(Math.abs(overflowCam.y - (182 - 250 * 0.56)) < 1e-6);
 });

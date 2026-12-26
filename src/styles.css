@@ -123,3 +123,65 @@
 }
 .q-ui .q-connect-tool[aria-pressed=true] { color: var(--q-accent); border-color: currentColor }
 .q-ghost { pointer-events: none; outline: calc(1.5px * var(--q-inverse)) solid var(--q-accent) }
+
+@keyframes q-card-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.94) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes q-card-enter-reduced {
+  0% { opacity: 0 }
+  100% { opacity: 1 }
+}
+
+@keyframes q-card-reveal-pulse-a {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--q-accent) 42%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 calc(8px * var(--q-inverse, 1)) color-mix(in srgb, var(--q-accent) 18%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 calc(12px * var(--q-inverse, 1)) transparent;
+  }
+}
+
+@keyframes q-card-reveal-pulse-b {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--q-accent) 42%, transparent);
+  }
+  45% {
+    box-shadow: 0 0 0 calc(8px * var(--q-inverse, 1)) color-mix(in srgb, var(--q-accent) 18%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 calc(12px * var(--q-inverse, 1)) transparent;
+  }
+}
+
+.q-node.q-entering {
+  animation: q-card-enter 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.q-node.q-revealing-a {
+  animation: q-card-reveal-pulse-a 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.q-node.q-revealing-b {
+  animation: q-card-reveal-pulse-b 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .q-node.q-entering {
+    animation: q-card-enter-reduced 160ms ease-out both;
+  }
+  .q-node.q-revealing-a,
+  .q-node.q-revealing-b {
+    animation: none;
+  }
+}

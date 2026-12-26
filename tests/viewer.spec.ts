@@ -733,4 +733,43 @@ test("card preview and active editor keep consistent layout, preserve scroll, ed
   expect(activeChipStyle.backgroundColor).toBe(previewChipStyle.backgroundColor);
 });
 
+test("BoardHandle focusCard animates camera smoothly in center/reveal modes and applies enter transition", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".q-node")).toHaveCount(6);
 
+  const initialVp = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+  expect(initialVp).not.toBeNull();
+
+  // Insert an off-screen card and reveal+enter it smoothly.
+  await page.evaluate((vp) => {
+    (window as any).__quipuBoardDemo.insertAndFocus(
+      {
+        id: "smooth-mention-card",
+        kind: "note",
+        title: "Smooth Mention",
+        content: "Revealed with smooth camera pan and entrance transition",
+        x: Math.round(vp.x + vp.width + 420),
+        y: Math.round(vp.center.y - 90),
+        width: 320,
+        height: 180,
+      },
+      { mode: "reveal", animate: true, animateMs: 240, enter: true },
+    );
+  }, initialVp);
+
+  const smoothCard = card(page, "smooth-mention-card");
+  await expect(smoothCard).toBeVisible();
+  await expect(smoothCard).toHaveClass(/q-entering/);
+  await expect(smoothCard).toHaveClass(/q-active/);
+
+  // Wait for camera animation to settle and confirm card is centered while keeping comfortable zoom.
+  await expect
+    .poll(async () => {
+      const vp = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+      return Math.abs(vp.center.x - (initialVp.x + initialVp.width + 420 + 160));
+    })
+    .toBeLessThan(8);
+
+  const settledVp = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+  expect(settledVp.zoom).toBeCloseTo(initialVp.zoom, 2);
+});

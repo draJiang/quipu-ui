@@ -35,9 +35,11 @@ import {
 import { oppositeLinkSide } from "./engine/bezier.js";
 import {
   applyWheelCamera,
+  centerWorldRect,
   clampCameraCoordinate,
   fitWorldBounds,
   panByScreenDelta,
+  revealWorldRect,
   screenToWorld,
   visibleWorldRect,
   worldToScreen,
@@ -60,6 +62,7 @@ import {
   type Point,
   type Rect,
   type ResizeHandle,
+  type Size,
 } from "./engine/types.js";
 import { createStore, linkPreview, paint, syncStoreScene, type LinkStart } from "./board-runtime.js";
 import { CardFrame } from "./DocumentView.js";
@@ -75,7 +78,7 @@ import {
   type QuipuBlockNoteEditor,
 } from "./editor/index.js";
 import { applyBoardEdit, computeGroupFrame, nextGroupName } from "./scene.js";
-import type { BoardEdit, BoardProps, BoardScene, Card, Edge, Side } from "./types.js";
+import type { BoardEdit, BoardFocusOptions, BoardProps, BoardScene, Card, Edge, Side } from "./types.js";
 
 const SIDES: readonly Side[] = ["top", "right", "bottom", "left"];
 const DEFAULT_TEXT_CARD_SIZE = { width: 320, height: 96 };
@@ -474,6 +477,11 @@ export function BoardViewer({
   const gesture = useRef<Gesture | null>(null);
   const panFrame = useRef<number | null>(null);
   const paintFrame = useRef<number | null>(null);
+  const cameraAnimRafRef = useRef<number | null>(null);
+  const cameraAnimGenRef = useRef(0);
+  const enterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cardMotionTokenRef = useRef(0);
   const wheelGestureTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const spaceHeldRef = useRef(false);
   const menuKeyRef = useRef(0);
@@ -484,8 +492,8 @@ export function BoardViewer({
   const editFocusTitleRef = useRef(false);
   const activeEditorFlushRef = useRef<(() => void) | null>(null);
   const editingCardHeightRef = useRef<{ id: string; height: number } | null>(null);
-  const pendingSelectCardIdRef = useRef<string | null>(null);
-  const pendingFocusCardIdRef = useRef<string | null>(null);
+  const pendingSelectRef = useRef<{ id: string; enter?: boolean } | null>(null);
+  const pendingFocusRef = useRef<{ id: string; options?: BoardFocusOptions } | null>(null);
 
   const [internalCollapseStore] = useState(() => new BulletCollapseStore({ storage: undefined }));
   const collapseStore = externalCollapseStore ?? internalCollapseStore;
@@ -495,6 +503,8 @@ export function BoardViewer({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<BoardCameraState | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [enteringCardId, setEnteringCardId] = useState<string | null>(null);
+  const [revealingCard, setRevealingCard] = useState<{ id: string; token: number } | null>(null);
   const [readerCardId, setReaderCardId] = useState<string | null>(null);
   const [coarsePointer, setCoarsePointer] = useState(false);
   const [liveTransform, setLiveTransform] = useState<LiveTransform | null>(null);
@@ -640,6 +650,137 @@ export function BoardViewer({
     [onFocusCard, store],
   );
 
+  const cancelCameraAnimation = useCallback(() => {
+    cameraAnimGenRef.current += 1;
+    if (cameraAnimRafRef.current !== null) {
+      cancelAnimationFrame(cameraAnimRafRef.current);
+      cameraAnimRafRef.current = null;
+    }
+  }, []);
+
+  const triggerCardEnter = useCallback((id: string) => {
+    if (enterTimerRef.current !== null) {
+      clearTimeout(enterTimerRef.current);
+      enterTimerRef.current = null;
+    }
+    setRevealingCard(prev => (prev?.id === id ? null : prev));
+    setEnteringCardId(id);
+    const reduced =
+      typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    enterTimerRef.current = setTimeout(() => {
+      enterTimerRef.current = null;
+      setEnteringCardId(prev => (prev === id ? null : prev));
+    }, reduced ? 180 : 280);
+  }, []);
+
+  const triggerCardReveal = useCallback((id: string) => {
+    if (revealTimerRef.current !== null) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    const token = ++cardMotionTokenRef.current;
+    setRevealingCard({ id, token });
+    revealTimerRef.current = setTimeout(() => {
+      revealTimerRef.current = null;
+      setRevealingCard(prev => (prev?.token === token ? null : prev));
+    }, 540);
+  }, []);
+
+  const animateCameraTo = useCallback(
+    (
+      target: BoardCameraState,
+      options?: { animate?: boolean; animateMs?: number; onComplete?: () => void },
+    ) => {
+      cancelCameraAnimation();
+      const from = cameraRef.current;
+      const dist = Math.hypot(target.x - from.x, target.y - from.y);
+      const zoomDiff = Math.abs(target.zoom - from.zoom);
+      if (dist < 0.5 && zoomDiff < 1e-4) {
+        if (target.x !== from.x || target.y !== from.y || target.zoom !== from.zoom) {
+          cameraRef.current = target;
+          setView(target);
+        }
+        options?.onComplete?.();
+        return;
+      }
+
+      const prefersReducedMotion =
+        typeof window !== "undefined"
+        && typeof window.matchMedia === "function"
+        && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const defaultMs = Math.round(Math.min(360, Math.max(220, 200 + dist * 0.06)));
+      const duration =
+        options?.animate === false || prefersReducedMotion
+          ? 0
+          : (options?.animateMs ?? defaultMs);
+
+      if (duration <= 0 || typeof requestAnimationFrame !== "function") {
+        cameraRef.current = target;
+        setView(target);
+        options?.onComplete?.();
+        return;
+      }
+
+      const gen = cameraAnimGenRef.current;
+      const startTime = performance.now();
+      const step = (now: number) => {
+        if (cameraAnimGenRef.current !== gen) return;
+        const rawT = Math.min(1, Math.max(0, (now - startTime) / duration));
+        const eased = 1 - (1 - rawT) ** 3;
+        const next: BoardCameraState = rawT >= 1
+          ? target
+          : {
+              x: from.x + (target.x - from.x) * eased,
+              y: from.y + (target.y - from.y) * eased,
+              zoom: from.zoom + (target.zoom - from.zoom) * eased,
+            };
+        cameraRef.current = next;
+        setView(next);
+        if (rawT >= 1) {
+          cameraAnimRafRef.current = null;
+          options?.onComplete?.();
+        } else if (cameraAnimGenRef.current === gen) {
+          cameraAnimRafRef.current = requestAnimationFrame(step);
+        }
+      };
+      cameraAnimRafRef.current = requestAnimationFrame(step);
+    },
+    [cancelCameraAnimation],
+  );
+
+  const applyFocusCard = useCallback(
+    (id: string, card: Card, currentSize: Size, options?: BoardFocusOptions) => {
+      store.setSelectedCards([id]);
+      focus(id);
+      const mode = options?.mode ?? "fit";
+      const margin = options?.margin ?? 32;
+      const currentCamera = cameraRef.current;
+      let target: BoardCameraState;
+      if (mode === "center") {
+        target = centerWorldRect(currentCamera, card, currentSize, margin);
+      } else if (mode === "reveal") {
+        const revealed = revealWorldRect(currentCamera, card, currentSize, margin);
+        target =
+          revealed === currentCamera
+            ? currentCamera
+            : centerWorldRect(currentCamera, card, currentSize, margin);
+      } else {
+        target = fitWorldBounds(card, currentSize, 0.1, 1.4);
+      }
+      animateCameraTo(target, {
+        animate: options?.animate,
+        animateMs: options?.animateMs,
+      });
+      if (options?.enter) triggerCardEnter(id);
+      else triggerCardReveal(id);
+      surface.current?.focus({ preventScroll: true });
+      paintNow();
+    },
+    [animateCameraTo, focus, paintNow, store, triggerCardEnter, triggerCardReveal],
+  );
+
   const stopAutoPan = useCallback(() => {
     if (panFrame.current !== null) {
       cancelAnimationFrame(panFrame.current);
@@ -649,6 +790,7 @@ export function BoardViewer({
 
   const cancel = useCallback(() => {
     stopAutoPan();
+    cancelCameraAnimation();
     const el = surface.current;
     for (const id of pointers.current.keys()) {
       if (el?.hasPointerCapture(id)) el.releasePointerCapture(id);
@@ -669,7 +811,7 @@ export function BoardViewer({
       marqueeScreen: null,
     });
     paintNow();
-  }, [paintNow, stopAutoPan, store]);
+  }, [cancelCameraAnimation, paintNow, stopAutoPan, store]);
 
   const commit = useCallback(
     (edit: BoardEdit): BoardScene => {
@@ -734,11 +876,12 @@ export function BoardViewer({
       focus(pendingEditCardId);
       setEditingCardId(pendingEditCardId);
     }
-    const pendingSelectCardId = pendingSelectCardIdRef.current;
-    if (pendingSelectCardId && scene.cards.some(c => c.id === pendingSelectCardId)) {
-      pendingSelectCardIdRef.current = null;
-      store.setSelectedCards([pendingSelectCardId]);
-      focus(pendingSelectCardId);
+    const pendingSelect = pendingSelectRef.current;
+    if (pendingSelect && scene.cards.some(c => c.id === pendingSelect.id)) {
+      pendingSelectRef.current = null;
+      store.setSelectedCards([pendingSelect.id]);
+      focus(pendingSelect.id);
+      if (pendingSelect.enter) triggerCardEnter(pendingSelect.id);
       surface.current?.focus({ preventScroll: true });
     }
     setActive(id => (id && cards.has(id) ? id : null));
@@ -751,20 +894,16 @@ export function BoardViewer({
     scrollStore.prune(id => cards.has(id));
     selectionStore.prune(id => cards.has(id));
     paintNow();
-  }, [scene, cards, focus, paintNow, scrollStore, selectionStore, store]);
+  }, [scene, cards, focus, paintNow, scrollStore, selectionStore, store, triggerCardEnter]);
 
   useLayoutEffect(() => {
-    const pendingFocusCardId = pendingFocusCardIdRef.current;
-    if (!pendingFocusCardId || size.width <= 0 || size.height <= 0) return;
-    const card = cards.get(pendingFocusCardId);
+    const pendingFocus = pendingFocusRef.current;
+    if (!pendingFocus || size.width <= 0 || size.height <= 0) return;
+    const card = cards.get(pendingFocus.id);
     if (!card) return;
-    pendingFocusCardIdRef.current = null;
-    store.setSelectedCards([pendingFocusCardId]);
-    focus(pendingFocusCardId);
-    setView(fitWorldBounds(card, size, 0.1, 1.4));
-    surface.current?.focus({ preventScroll: true });
-    paintNow();
-  }, [cards, focus, paintNow, size, store]);
+    pendingFocusRef.current = null;
+    applyFocusCard(pendingFocus.id, card, size, pendingFocus.options);
+  }, [applyFocusCard, cards, size]);
 
   useLayoutEffect(() => {
     store.setEditingGroup(editingGroupId);
@@ -904,10 +1043,19 @@ export function BoardViewer({
     window.addEventListener("blur", onBlur);
     return () => {
       stopAutoPan();
+      cancelCameraAnimation();
+      if (enterTimerRef.current !== null) {
+        clearTimeout(enterTimerRef.current);
+        enterTimerRef.current = null;
+      }
+      if (revealTimerRef.current !== null) {
+        clearTimeout(revealTimerRef.current);
+        revealTimerRef.current = null;
+      }
       resize.disconnect();
       window.removeEventListener("blur", onBlur);
     };
-  }, [cancel, stopAutoPan]);
+  }, [cancel, cancelCameraAnimation, stopAutoPan]);
 
   useLayoutEffect(() => {
     const el = surface.current!;
@@ -916,6 +1064,7 @@ export function BoardViewer({
       if (!e.ctrlKey && !e.metaKey && (e.target as Element).closest(".q-active .q-frame")) return;
       e.preventDefault();
       if (gesture.current) return;
+      cancelCameraAnimation();
       setBoardRootGesturing(el, true);
       if (wheelGestureTimerRef.current !== null) clearTimeout(wheelGestureTimerRef.current);
       wheelGestureTimerRef.current = setTimeout(() => {
@@ -947,7 +1096,7 @@ export function BoardViewer({
       }
       setBoardRootGesturing(el, false);
     };
-  }, [fit, reader, store]);
+  }, [cancelCameraAnimation, fit, reader, store]);
 
   useEffect(() => {
     if (size.width) onZoomChange?.(camera.zoom);
@@ -956,42 +1105,52 @@ export function BoardViewer({
   useImperativeHandle(
     ref,
     () => ({
-      fit() {
-        pendingSelectCardIdRef.current = null;
-        pendingFocusCardIdRef.current = null;
+      fit(options) {
+        pendingSelectRef.current = null;
+        pendingFocusRef.current = null;
         cancel();
         focus(null);
         store.clearSelection();
-        setView(null);
+        if (options?.animate && sizeRef.current.width > 0) {
+          animateCameraTo(fit, {
+            animate: true,
+            animateMs: options.animateMs,
+            onComplete: () => setView(null),
+          });
+        } else {
+          setView(null);
+        }
       },
-      focusCard(id) {
-        pendingSelectCardIdRef.current = null;
+      focusCard(id, options) {
+        pendingSelectRef.current = null;
         cancel();
         const card = sceneRef.current.cards.find(c => c.id === id);
         const currentSize = sizeRef.current;
         if (!card || currentSize.width <= 0 || currentSize.height <= 0) {
-          pendingFocusCardIdRef.current = id;
+          // Freeze the pre-insertion camera when layout is already known so adding
+          // a card does not trigger an intermediate auto-fit jump before animating.
+          if (currentSize.width > 0 && currentSize.height > 0 && (options?.mode === "reveal" || options?.mode === "center")) {
+            setView(prev => prev ?? cameraRef.current);
+          }
+          pendingFocusRef.current = { id, options };
           return;
         }
-        pendingFocusCardIdRef.current = null;
-        store.setSelectedCards([id]);
-        focus(id);
-        setView(fitWorldBounds(card, currentSize, 0.1, 1.4));
-        surface.current?.focus({ preventScroll: true });
-        paintNow();
+        pendingFocusRef.current = null;
+        applyFocusCard(id, card, currentSize, options);
       },
-      selectCard(id) {
-        pendingFocusCardIdRef.current = null;
+      selectCard(id, options) {
+        pendingFocusRef.current = null;
         cancel();
         setView(prev => prev ?? cameraRef.current);
         if (sceneRef.current.cards.some(c => c.id === id)) {
-          pendingSelectCardIdRef.current = null;
+          pendingSelectRef.current = null;
           store.setSelectedCards([id]);
           focus(id);
+          if (options?.enter) triggerCardEnter(id);
           surface.current?.focus({ preventScroll: true });
           paintNow();
         } else {
-          pendingSelectCardIdRef.current = id;
+          pendingSelectRef.current = { id, enter: options?.enter };
         }
       },
       getViewport() {
@@ -1013,7 +1172,7 @@ export function BoardViewer({
       },
       zoomBy(factor) {
         if (!Number.isFinite(factor) || factor <= 0) return;
-        pendingFocusCardIdRef.current = null;
+        pendingFocusRef.current = null;
         cancel();
         setView(prev => {
           const current = prev ?? fit;
@@ -1027,7 +1186,7 @@ export function BoardViewer({
         createTextCardAt(target, "center");
       },
     }),
-    [canCreateText, cancel, createTextCardAt, fit, focus, paintNow, size, store],
+    [animateCameraTo, applyFocusCard, canCreateText, cancel, createTextCardAt, fit, focus, paintNow, size, store, triggerCardEnter],
   );
 
   function local(e: { clientX: number; clientY: number }): Point {
@@ -1418,6 +1577,7 @@ export function BoardViewer({
     if (target.closest(".q-connect-tool, [data-board-layer='chrome'], [data-board-context-menu]")) return;
     if (target.closest("[data-card-editor]")) return;
 
+    cancelCameraAnimation();
     if (contextMenu) setContextMenu(null);
     if (pointers.current.size >= 2) return;
 
@@ -2452,6 +2612,13 @@ export function BoardViewer({
           const isActive = active === card.id;
           const isSelected = chrome.selectedCardIds.has(card.id);
           const isArmed = armed?.nodeId === card.id || pair?.source === card.id;
+          const isEntering = enteringCardId === card.id;
+          const revealClass =
+            !isEntering && revealingCard?.id === card.id
+              ? revealingCard.token % 2 === 0
+                ? "q-revealing-a"
+                : "q-revealing-b"
+              : "";
           const name = card.title || card.alt || card.id;
           const nodeClass = [
             "q-node",
@@ -2459,6 +2626,8 @@ export function BoardViewer({
             isActive ? "q-active" : "",
             isEditing ? "q-editing" : "",
             isArmed ? "q-armed" : "",
+            isEntering ? "q-entering" : "",
+            revealClass,
           ]
             .filter(Boolean)
             .join(" ");

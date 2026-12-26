@@ -140,11 +140,32 @@ export interface BoardViewport {
   zoom: number;
 }
 
+export interface BoardFocusOptions {
+  /**
+   * Smoothly animate camera transitions using cubic ease-out (`220–360ms`,
+   * honoring `prefers-reduced-motion`). Defaults to `true`.
+   */
+  animate?: boolean;
+  /** Explicit camera animation duration in milliseconds when `animate` is not `false`. */
+  animateMs?: number;
+  /**
+   * Camera framing strategy:
+   * - `"fit"`: frame the card via `fitWorldBounds` (default).
+   * - `"center"`: keep current zoom (zooming out only if the card overflows `margin`) and center the card.
+   * - `"reveal"`: keep the camera still if the card is already fully visible within `margin`; otherwise center smoothly.
+   */
+  mode?: "fit" | "center" | "reveal";
+  /** Screen-pixel margin for `"center"` / `"reveal"` framing (default: `32`). */
+  margin?: number;
+  /** Play a subtle card entrance transition (e.g. when newly inserted via Mention). */
+  enter?: boolean;
+}
+
 export interface BoardHandle {
-  fit(): void;
-  focusCard(id: string): void;
+  fit(options?: { animate?: boolean; animateMs?: number }): void;
+  focusCard(id: string, options?: BoardFocusOptions): void;
   /** Select a card (including one added in the same tick) without moving the camera. */
-  selectCard(id: string): void;
+  selectCard(id: string, options?: { enter?: boolean }): void;
   /** Return the visible world rectangle, center, and zoom, or null before layout. */
   getViewport(): BoardViewport | null;
   zoomBy(factor: number): void;

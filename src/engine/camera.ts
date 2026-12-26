@@ -203,6 +203,39 @@ export function revealWorldRect(
 }
 
 /**
+ * Center a world rectangle inside the viewport, keeping the current zoom unless
+ * the rectangle exceeds the usable viewport minus `margin` screen pixels.
+ */
+export function centerWorldRect(
+  camera: BoardCameraState,
+  rect: Rect,
+  viewport: Size,
+  margin = 32,
+  visibleBounds?: Rect,
+): BoardCameraState {
+  if (viewport.width <= 0 || viewport.height <= 0) return camera;
+  const bounds: Rect =
+    visibleBounds && visibleBounds.width > 0 && visibleBounds.height > 0
+      ? visibleBounds
+      : { x: 0, y: 0, width: viewport.width, height: viewport.height };
+  let zoom = clampZoom(camera.zoom);
+  const usableW = Math.max(40, bounds.width - margin * 2);
+  const usableH = Math.max(40, bounds.height - margin * 2);
+  if (rect.width * zoom > usableW || rect.height * zoom > usableH) {
+    zoom = clampZoom(
+      Math.min(zoom, usableW / Math.max(1, rect.width), usableH / Math.max(1, rect.height)),
+    );
+  }
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  return {
+    x: clampCameraCoordinate(bounds.x + bounds.width / 2 - cx * zoom),
+    y: clampCameraCoordinate(bounds.y + bounds.height / 2 - cy * zoom),
+    zoom,
+  };
+}
+
+/**
  * Quarter-octave zoom bucket (ported from quiet-md `render.rs::bucket`):
  * lets cached card tiles scale smoothly during pinch and only re-bake at 2^(k/4) boundaries.
  */
