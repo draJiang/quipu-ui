@@ -300,6 +300,8 @@ export function BoardViewer({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<BoardCameraState | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [readerCardId, setReaderCardId] = useState<string | null>(null);
+  const [coarsePointer, setCoarsePointer] = useState(false);
   const [liveTransform, setLiveTransform] = useState<LiveTransform | null>(null);
   const [armed, setArmed] = useState<LinkStart | null>(null);
   const [pair, setPair] = useState<{ source?: string } | null>(null);
@@ -312,6 +314,15 @@ export function BoardViewer({
   const [store] = useState(() => createStore(scene));
   const resolver = useMemo(() => new DragResolver(store), [store]);
   const cards = useMemo(() => new Map(scene.cards.map(c => [c.id, c])), [scene.cards]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(pointer: coarse)");
+    const update = () => setCoarsePointer(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
 
   const editable = Boolean(onChange);
   const canMove = editable && features?.move !== false;
@@ -331,7 +342,7 @@ export function BoardViewer({
 
   const isPlacingText = creationTool === "text" && canCreateText;
   const narrow = size.width > 0 && size.width < 640;
-  const reader = narrow && active ? cards.get(active) : undefined;
+  const reader = narrow && readerCardId && !editingCardId ? cards.get(readerCardId) : undefined;
 
   const contentBounds = useMemo(() => {
     let minX = Infinity;
@@ -425,6 +436,7 @@ export function BoardViewer({
         if (prev !== id) onFocusCard?.(id);
         return id;
       });
+      if (!id) setReaderCardId(null);
       store.setActiveCard(id);
     },
     [onFocusCard, store],
@@ -521,6 +533,7 @@ export function BoardViewer({
       setEditingCardId(pendingEditCardId);
     }
     setActive(id => (id && cards.has(id) ? id : null));
+    setReaderCardId(id => (id && cards.has(id) ? id : null));
     setEditingCardId(id => (id && cards.has(id) ? id : null));
     setEditingEdgeId(id => (id && scene.edges.some(e => e.id === id) ? id : null));
     setEditingGroupId(id => (id && scene.groups.some(g => g.id === id) ? id : null));
@@ -1627,6 +1640,7 @@ export function BoardViewer({
         } else {
           store.setSelectedCards([g.card.id]);
           focus(g.card.id);
+          if (narrow && e.pointerType === "touch") setReaderCardId(g.card.id);
         }
       } else if (canMove) {
         g.modifiers = modifiers(e);
@@ -2338,7 +2352,7 @@ export function BoardViewer({
         />
       )}
 
-      {narrow && !reader && canConnect && (
+      {narrow && coarsePointer && !reader && canConnect && (
         <button
           type="button"
           className="q-connect-tool"
@@ -2358,6 +2372,7 @@ export function BoardViewer({
           <button
             type="button"
             onClick={() => {
+              setReaderCardId(null);
               focus(null);
               surface.current?.focus();
             }}

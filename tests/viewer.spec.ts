@@ -517,3 +517,25 @@ test("holding a link at the edge pans the view, Escape stops it without an edit"
   await tool(page, "Fit board").click();
   expect(await center(node)).toEqual(start);
 });
+
+test.describe("narrow desktop pane", () => {
+  test.use({ viewport: { width: 520, height: 700 }, hasTouch: false, isMobile: false });
+  test("clicking or creating a text card in a narrow desktop pane stays inline without opening mobile reader", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.locator(".q-connect-tool")).toHaveCount(0);
+    await card(page, "note").click();
+    await expect(page.locator(".q-reader")).toHaveCount(0);
+
+    const box = (await page.locator(".q-board").boundingBox())!;
+    await page.mouse.click(box.x + box.width - 36, box.y + 36, { button: "right" });
+    await page.getByRole("menuitem", { name: "New text card" }).click();
+    await expect(page.locator(".q-reader")).toHaveCount(0);
+    const editor = page.getByRole("textbox", { name: "Card text" });
+    await expect(editor).toBeVisible();
+    await editor.fill("Inline in split pane");
+    await editor.press("Control+Enter");
+    await expect(page.locator(".q-reader")).toHaveCount(0);
+    const result = await exported(page);
+    expect(result.cards.at(-1)?.content).toBe("Inline in split pane");
+  });
+});
