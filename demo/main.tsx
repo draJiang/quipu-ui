@@ -1,0 +1,79 @@
+import { StrictMode, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { Download, Maximize, Minus, Moon, Plus, Redo2, RotateCcw, Sun, Undo2 } from "lucide-react";
+import { BoardViewer, type BoardScene, type BoardHandle, type Card } from "@quipu/ui";
+import "@quipu/ui/styles.css";
+import { initial } from "./example";
+import "./style.css";
+
+function customCard(card: Card) {
+  if (card.kind !== "custom") return;
+  return <>
+    <h2>{card.title}</h2>
+    <svg viewBox="0 0 270 115" aria-label="Doubling the frequency halves the wavelength">
+      {(card.data as number[]).map((frequency, i) => {
+        const cy = 29 + 56 * i;
+        const points = Array.from({ length: 202 }, (_, x) => [x, cy - 18 * Math.sin(x * Math.PI * frequency / 11000)].join(","));
+        return <g key={frequency}>
+          <path d={`M0 ${cy}H201`} stroke="currentColor" opacity=".18" />
+          <polyline points={points.join(" ")} fill="none" stroke={i ? "#3683d7" : "#179988"} strokeWidth="2.3" />
+          <text x="217" y={cy + 5} fill="currentColor" fontSize="13">{frequency} Hz</text>
+        </g>;
+      })}
+    </svg>
+  </>;
+}
+
+function download(scene: BoardScene) {
+  const href = URL.createObjectURL(new Blob([JSON.stringify(scene, null, 2)], { type: "application/json" }));
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.download = "the-shape-of-sound.json";
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
+function Demo() {
+  const viewer = useRef<BoardHandle>(null);
+  const [dark, setDark] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [history, setHistory] = useState([initial]);
+  const [index, setIndex] = useState(0);
+  const scene = history[index]!;
+  const readOnly = new URLSearchParams(location.search).has("readonly");
+
+  function save(next: BoardScene) {
+    const entries = history.slice(Math.max(0, index - 49), index + 1).concat(next);
+    setHistory(entries);
+    setIndex(entries.length - 1);
+  }
+
+  return <main className={dark ? "night" : ""}>
+    <header>
+      <strong>Quipu</strong><span className="divider">/</span>
+      <h1>The shape of sound</h1>
+      {!readOnly && <div className="actions">
+        <button title="Undo" disabled={!index} onClick={() => setIndex(index - 1)}><Undo2 /></button>
+        <button title="Redo" disabled={index === history.length - 1} onClick={() => setIndex(index + 1)}><Redo2 /></button>
+        <button title="Reset changes" disabled={scene === initial} onClick={() => { save(initial); viewer.current?.fit(); }}><RotateCcw /></button>
+      </div>}
+      <button title="Switch theme" onClick={() => setDark(!dark)}>{dark ? <Sun /> : <Moon />}</button>
+      <button title="Download JSON" className="download" onClick={() => download(scene)}><Download /><span>Download JSON</span></button>
+    </header>
+    <BoardViewer ref={viewer} scene={scene} theme={dark ? "dark" : "light"}
+      renderCard={customCard} onChange={readOnly ? undefined : save} onZoomChange={setZoom} />
+    <footer>
+      <div className="hint">
+        {readOnly ? "Click a card to read" : "Drag a card to move it  ·  Drag from an edge dot to connect"}
+      </div>
+      <div className="tools">
+        <button title="Zoom out" onClick={() => viewer.current?.zoomBy(1/1.25)}><Minus /></button>
+        <output>{Math.round(zoom * 100)}%</output>
+        <button title="Zoom in" onClick={() => viewer.current?.zoomBy(1.25)}><Plus /></button>
+        <button title="Fit board" onClick={() => viewer.current?.fit()}><Maximize /></button>
+      </div>
+    </footer>
+  </main>;
+}
+
+createRoot(document.querySelector("#root")!).render(<StrictMode><Demo /></StrictMode>);

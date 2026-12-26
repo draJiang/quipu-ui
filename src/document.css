@@ -1,0 +1,428 @@
+/* Shared by the editor, static previews, card previews, and the projection shadow root. */
+:root, :host {
+  --quipu-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+  /* Single source of truth for document & card preview typography.
+     Edit these tokens here to update editors, board cards, baked snapshots,
+     drag previews, Library cards, and Cmd+O previews together. */
+  --doc-body-size: 1rem;
+  --doc-body-size-compact: 0.8125rem;
+  --doc-base-size: var(--doc-body-size);
+  --doc-body-leading: 1.5;
+  --doc-h1-ratio: 2;
+  --doc-h2-ratio: 1.5;
+  --doc-h3-ratio: 1.25;
+  --doc-h4-ratio: 1;
+  --doc-h5-ratio: 0.9;
+  --doc-h6-ratio: 0.8;
+  --doc-h1-leading: 1.2;
+  --doc-h1-tracking: -0.025em;
+  --doc-h2-leading: 1.25;
+  --doc-h2-tracking: -0.018em;
+  --doc-h3-leading: 1.3;
+  --doc-h3-tracking: -0.01em;
+  --doc-heading-leading: 1.25;
+  --doc-heading-tracking: -0.015em;
+  --doc-heading-pad-top-ratio: 1.125;
+  --doc-heading-first-pad-top-ratio: 0.25;
+
+  --list-bullet-disc-image: radial-gradient(circle at center, currentColor 0 0.155em, transparent 0.18em);
+  --list-bullet-ring-image: radial-gradient(circle at center, transparent 0 0.085em, currentColor 0.105em 0.165em, transparent 0.185em);
+  --list-bullet-square-fill: currentColor;
+  --list-bullet-square-image: none;
+  --list-bullet-square-size: 1em 1em;
+  --list-bullet-square-clip: inset(calc(0.75em - 0.13125em) calc(14px - 0.13125em) calc(0.75em - 0.13125em) calc(10px - 0.13125em) round 0.066em);
+  --list-bullet-alpha: 54%;
+  --list-bullet-ring-alpha: 62%;
+  --list-bullet-square-alpha: 50%;
+  --list-bullet-hover-alpha: 82%;
+  --list-bullet-hover-halo: color-mix(in srgb, currentColor 11%, transparent);
+  --list-bullet-collapsed-halo: color-mix(in srgb, currentColor 16%, transparent);
+  --list-bullet-collapsed-hover-halo: color-mix(in srgb, currentColor 23%, transparent);
+  --list-number-color: color-mix(in srgb, currentColor 58%, transparent);
+  --list-guide-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+  --list-guide-hover-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --note-highlight: rgba(245, 196, 48, 0.36);
+}
+
+.quipu-preview-compact {
+  --doc-base-size: var(--doc-body-size-compact);
+  font-family: var(--quipu-font-sans);
+  font-size: var(--doc-base-size);
+  line-height: var(--doc-body-leading);
+  color: var(--foreground);
+}
+
+.quipu-preview-board {
+  --doc-base-size: var(--doc-body-size);
+  font-family: var(--quipu-font-sans);
+  font-size: var(--doc-base-size);
+  line-height: var(--doc-body-leading);
+  color: var(--foreground);
+}
+
+.bn-container,
+.bn-editor {
+  background-color: transparent !important;
+}
+
+.bn-editor {
+  border-radius: 0;
+  color: var(--foreground);
+  font-family: var(--quipu-font-sans);
+}
+
+/* Typography: tighten heading line heights and tracking to match modern standards (Notion / Linear / Tailwind Typography).
+   BlockNote defaults to inheriting body line-height (1.5) from .bn-block-outer across all headings, causing multi-line
+   large titles to feel spread out and disjointed. */
+/* Heading scale aligned with mainstream editors (GitHub / Typora: 2 / 1.5 / 1.25em; Notion 30 / 24 / 20px).
+   BlockNote's default 3 / 2 / 1.3em is oversized. The note title bar matches H1 (2x base). */
+/* BlockNote omits data-level for H1 (the default level), so match both. */
+.bn-editor [data-content-type="heading"]:not([data-level]),
+.bn-editor [data-content-type="heading"][data-level="1"] { --level: calc(var(--doc-base-size) * var(--doc-h1-ratio)); }
+.bn-editor [data-content-type="heading"][data-level="2"] { --level: calc(var(--doc-base-size) * var(--doc-h2-ratio)); }
+.bn-editor [data-content-type="heading"][data-level="3"] { --level: calc(var(--doc-base-size) * var(--doc-h3-ratio)); }
+.bn-editor [data-content-type="heading"][data-level="4"] { --level: calc(var(--doc-base-size) * var(--doc-h4-ratio)); }
+.bn-editor [data-content-type="heading"][data-level="5"] { --level: calc(var(--doc-base-size) * var(--doc-h5-ratio)); }
+.bn-editor [data-content-type="heading"][data-level="6"] { --level: calc(var(--doc-base-size) * var(--doc-h6-ratio)); }
+[data-prev-level="1"],
+.bn-block-outer[data-prev-type="heading"]:not([data-prev-level]) { --prev-level: calc(var(--doc-base-size) * var(--doc-h1-ratio)); }
+[data-prev-level="2"] { --prev-level: calc(var(--doc-base-size) * var(--doc-h2-ratio)); }
+[data-prev-level="3"] { --prev-level: calc(var(--doc-base-size) * var(--doc-h3-ratio)); }
+[data-prev-level="4"] { --prev-level: calc(var(--doc-base-size) * var(--doc-h4-ratio)); }
+[data-prev-level="5"] { --prev-level: calc(var(--doc-base-size) * var(--doc-h5-ratio)); }
+[data-prev-level="6"] { --prev-level: calc(var(--doc-base-size) * var(--doc-h6-ratio)); }
+
+.bn-editor [data-content-type="heading"],
+.bn-editor .bn-block-content[data-content-type="heading"],
+.bn-editor .bn-block-content[data-content-type="heading"] .bn-inline-content {
+  line-height: var(--doc-heading-leading);
+  letter-spacing: var(--doc-heading-tracking);
+}
+
+.bn-editor [data-content-type="heading"]:not([data-level]),
+.bn-editor .bn-block-content[data-content-type="heading"]:not([data-level]),
+.bn-editor .bn-block-content[data-content-type="heading"]:not([data-level]) .bn-inline-content,
+.bn-editor [data-content-type="heading"][data-level="1"],
+.bn-editor .bn-block-content[data-content-type="heading"][data-level="1"],
+.bn-editor .bn-block-content[data-content-type="heading"][data-level="1"] .bn-inline-content {
+  line-height: var(--doc-h1-leading);
+  letter-spacing: var(--doc-h1-tracking);
+}
+
+.bn-editor [data-content-type="heading"][data-level="2"],
+.bn-editor .bn-block-content[data-content-type="heading"][data-level="2"],
+.bn-editor .bn-block-content[data-content-type="heading"][data-level="2"] .bn-inline-content {
+  line-height: var(--doc-h2-leading);
+  letter-spacing: var(--doc-h2-tracking);
+}
+
+.bn-editor [data-content-type="heading"][data-level="3"],
+.bn-editor .bn-block-content[data-content-type="heading"][data-level="3"],
+.bn-editor .bn-block-content[data-content-type="heading"][data-level="3"] .bn-inline-content {
+  line-height: var(--doc-h3-leading);
+  letter-spacing: var(--doc-h3-tracking);
+}
+
+/* Remove exaggerated top padding when the heading is the first block in an editor or card. */
+.bn-editor .bn-block-group > .bn-block-outer:first-child > .bn-block > [data-content-type="heading"],
+.bn-editor .bn-block-group > .bn-block-outer:first-child > .bn-block > .bn-block-content[data-content-type="heading"] {
+  padding-top: calc(var(--doc-base-size) * var(--doc-heading-first-pad-top-ratio));
+}
+
+/* Dedicated note H1 title bar: identical typography across fullscreen, live cards,
+   static previews, snapshot-host rasterization, Library cards, and Cmd+O previews. */
+[data-note-title-bar] .note-title-heading,
+.note-preview-title {
+  font-family: var(--quipu-font-sans) !important;
+  font-size: var(--note-title-size, calc(var(--doc-base-size) * var(--doc-h1-ratio))) !important;
+  font-weight: 700 !important;
+  line-height: var(--doc-h1-leading) !important;
+  letter-spacing: var(--doc-h1-tracking) !important;
+  color: var(--foreground);
+}
+
+/* Structured preview lines (Library, Cmd+O, drag preview) mirror the exact heading scale above. */
+[data-note-preview] {
+  font-family: var(--quipu-font-sans);
+  font-size: var(--doc-base-size);
+  line-height: var(--doc-body-leading);
+  color: var(--foreground);
+}
+[data-note-preview="library"] {
+  --doc-base-size: var(--doc-body-size-compact);
+}
+[data-note-preview="board"] {
+  --doc-base-size: var(--doc-body-size);
+}
+[data-note-preview] [data-preview-kind="heading"] {
+  font-weight: 700;
+  line-height: var(--doc-heading-leading);
+  letter-spacing: var(--doc-heading-tracking);
+  color: var(--foreground);
+  padding-top: calc(var(--doc-base-size) * var(--doc-heading-pad-top-ratio));
+}
+[data-note-preview] [data-preview-kind="heading"][data-preview-first="true"] {
+  padding-top: calc(var(--doc-base-size) * var(--doc-heading-first-pad-top-ratio));
+}
+[data-note-preview] [data-preview-kind="heading"][data-preview-level="1"] {
+  font-size: calc(var(--doc-base-size) * var(--doc-h1-ratio));
+  line-height: var(--doc-h1-leading);
+  letter-spacing: var(--doc-h1-tracking);
+}
+[data-note-preview] [data-preview-kind="heading"][data-preview-level="2"] {
+  font-size: calc(var(--doc-base-size) * var(--doc-h2-ratio));
+  line-height: var(--doc-h2-leading);
+  letter-spacing: var(--doc-h2-tracking);
+}
+[data-note-preview] [data-preview-kind="heading"][data-preview-level="3"] {
+  font-size: calc(var(--doc-base-size) * var(--doc-h3-ratio));
+  line-height: var(--doc-h3-leading);
+  letter-spacing: var(--doc-h3-tracking);
+}
+[data-note-preview] [data-preview-kind="heading"][data-preview-level="4"] {
+  font-size: calc(var(--doc-base-size) * var(--doc-h4-ratio));
+}
+[data-note-preview] [data-preview-kind="heading"][data-preview-level="5"] {
+  font-size: calc(var(--doc-base-size) * var(--doc-h5-ratio));
+}
+[data-note-preview] [data-preview-kind="heading"][data-preview-level="6"] {
+  font-size: calc(var(--doc-base-size) * var(--doc-h6-ratio));
+}
+
+/* Shared inline reference chip across live editor, static/baked board cards, Library, Cmd+O, and drag previews. */
+.quipu-reference-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: baseline;
+  gap: 0.25em;
+  border-radius: 0.25rem;
+  background-color: color-mix(in srgb, var(--muted) 70%, transparent);
+  padding: 0 0.25rem;
+  font-size: 0.95em;
+  vertical-align: baseline;
+  color: var(--foreground);
+}
+.quipu-reference-chip[role="link"] {
+  cursor: pointer;
+}
+.quipu-reference-chip[role="link"]:hover {
+  background-color: var(--muted);
+}
+.quipu-reference-chip[data-reference-missing="true"] {
+  color: var(--muted-foreground);
+  text-decoration: line-through;
+}
+.quipu-reference-chip-icon,
+.bn-shadcn .quipu-reference-chip svg.quipu-reference-chip-icon {
+  position: relative;
+  top: 0.125em;
+  display: inline;
+  width: 0.875em;
+  height: 0.875em;
+  flex-shrink: 0;
+}
+
+/* Shared Highlight quote typography across Board live/baked cards, Library, Cmd+O, and drag previews. */
+.quipu-highlight-quote {
+  border-left: 2px solid var(--highlight-bar-color, currentColor);
+  padding-left: 0.75rem;
+  font-family: var(--quipu-font-sans);
+  font-size: var(--doc-base-size);
+  line-height: 1.75;
+  white-space: pre-wrap;
+  color: var(--foreground);
+}
+
+/* Shared Chat message preview styles across Board cards, Library, Cmd+O, and drag previews. */
+.quipu-chat-user-bubble {
+  max-width: 85%;
+  border-radius: 1rem;
+  background-color: var(--muted);
+  padding: calc(var(--doc-base-size) * 0.5) calc(var(--doc-base-size) * 0.875);
+  font-size: var(--doc-base-size);
+  line-height: var(--doc-body-leading);
+  color: var(--foreground);
+  overflow-wrap: break-word;
+}
+.quipu-chat-assistant-text {
+  min-width: 0;
+  font-size: var(--doc-base-size);
+  line-height: var(--doc-body-leading);
+  color: var(--foreground);
+  overflow-wrap: break-word;
+}
+
+/* Shared floating title pill for Book & Space cards across Library, Cmd+O, BoardSpace, and drag previews. */
+.quipu-preview-title-pill {
+  pointer-events: none;
+  position: absolute;
+  bottom: 0.75rem;
+  left: 0.75rem;
+  max-width: calc(100% - 1.5rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 0.375rem;
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  background-color: color-mix(in srgb, var(--card) 95%, transparent);
+  padding: 0.25rem 0.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--foreground);
+  box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+}
+
+/* List markers: crisp geometric shapes (disc -> hollow ring -> small rounded square,
+   cycling every 3 levels) rendered via synchronous pure CSS (radial-gradient for
+   disc/ring, clip-path for rounded square; zero data:image/svg+xml or mask-image) so
+   offscreen WKWebView snapshots paint markers on Frame 0 alongside live editors. */
+.bn-editor,
+.bn-editor .bn-block-group {
+  --bn-bullet-marker: "";
+  --bn-bullet-alpha: var(--list-bullet-alpha);
+  --bn-bullet-fill: transparent;
+  --bn-bullet-image: var(--list-bullet-disc-image);
+  --bn-bullet-size: 1em 1em;
+  --bn-bullet-clip: none;
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-marker: "";
+  --bn-bullet-alpha: var(--list-bullet-ring-alpha);
+  --bn-bullet-fill: transparent;
+  --bn-bullet-image: var(--list-bullet-ring-image);
+  --bn-bullet-size: 1em 1em;
+  --bn-bullet-clip: none;
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-marker: "";
+  --bn-bullet-alpha: var(--list-bullet-square-alpha);
+  --bn-bullet-fill: var(--list-bullet-square-fill);
+  --bn-bullet-image: var(--list-bullet-square-image);
+  --bn-bullet-size: var(--list-bullet-square-size);
+  --bn-bullet-clip: var(--list-bullet-square-clip);
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-alpha: var(--list-bullet-alpha);
+  --bn-bullet-fill: transparent;
+  --bn-bullet-image: var(--list-bullet-disc-image);
+  --bn-bullet-size: 1em 1em;
+  --bn-bullet-clip: none;
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-alpha: var(--list-bullet-ring-alpha);
+  --bn-bullet-fill: transparent;
+  --bn-bullet-image: var(--list-bullet-ring-image);
+  --bn-bullet-size: 1em 1em;
+  --bn-bullet-clip: none;
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-alpha: var(--list-bullet-square-alpha);
+  --bn-bullet-fill: var(--list-bullet-square-fill);
+  --bn-bullet-image: var(--list-bullet-square-image);
+  --bn-bullet-size: var(--list-bullet-square-size);
+  --bn-bullet-clip: var(--list-bullet-square-clip);
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-alpha: var(--list-bullet-alpha);
+  --bn-bullet-fill: transparent;
+  --bn-bullet-image: var(--list-bullet-disc-image);
+  --bn-bullet-size: 1em 1em;
+  --bn-bullet-clip: none;
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-alpha: var(--list-bullet-ring-alpha);
+  --bn-bullet-fill: transparent;
+  --bn-bullet-image: var(--list-bullet-ring-image);
+  --bn-bullet-size: 1em 1em;
+  --bn-bullet-clip: none;
+}
+.bn-editor [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group [data-content-type="bulletListItem"] ~ .bn-block-group {
+  --bn-bullet-alpha: var(--list-bullet-square-alpha);
+  --bn-bullet-fill: var(--list-bullet-square-fill);
+  --bn-bullet-image: var(--list-bullet-square-image);
+  --bn-bullet-size: var(--list-bullet-square-size);
+  --bn-bullet-clip: var(--list-bullet-square-clip);
+}
+
+.bn-editor .bn-block-outer[data-prev-type="bulletListItem"] > .bn-block > .bn-block-content::before,
+.bn-editor .bn-block-outer:not([data-prev-type]) > .bn-block > .bn-block-content[data-content-type="bulletListItem"]::before {
+  content: "";
+  display: block;
+  flex-shrink: 0;
+  align-self: flex-start;
+  width: 24px;
+  min-width: 24px;
+  height: 1.5em;
+  padding-right: 4px;
+  color: color-mix(in srgb, var(--foreground) var(--bn-bullet-alpha), transparent);
+  background-color: var(--bn-bullet-fill);
+  background-image: var(--bn-bullet-image);
+  background-origin: content-box;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: var(--bn-bullet-size);
+  -webkit-clip-path: var(--bn-bullet-clip);
+  clip-path: var(--bn-bullet-clip);
+  transition: color 120ms ease;
+}
+
+/* Projection readers may lack color-mix or clip-path support. Keep the same
+   depth cycle and gutter, painting directly in the inherited text color. */
+:host {
+  --list-bullet-square-fill: transparent;
+  --list-bullet-square-image: linear-gradient(currentColor, currentColor);
+  --list-bullet-square-size: 0.28em 0.28em;
+  --list-bullet-square-clip: none;
+}
+:host .bn-editor .bn-block-outer > .bn-block > .bn-block-content[data-content-type="bulletListItem"]::before {
+  color: inherit;
+}
+
+.bn-editor .bn-block-outer[data-prev-type="numberedListItem"] > .bn-block > .bn-block-content::before,
+.bn-editor .bn-block-outer:not([data-prev-type]) > .bn-block > .bn-block-content[data-content-type="numberedListItem"]::before {
+  color: var(--list-number-color);
+  font-variant-numeric: tabular-nums;
+}
+
+/* BlockNote indents children by 24px, but places their guide only 4px into
+   the parent. List markers are centered at 10px (24px gutter, 4px padding).
+   Center the 1px guide beneath the parent marker at every list depth. */
+.bn-editor .bn-block:has(> .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"])) > .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])::before {
+  left: -14.5px;
+}
+.bn-editor .bn-block-group .bn-block:not(:has(.bn-toggle-wrapper)) .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
+  border-left-color: var(--list-guide-color);
+}
+
+/* Shared inline `code` across BlockNote editor, static/baked previews, AI markdown, and NotePreviewLines. */
+.bn-editor .bn-inline-content code,
+.highlight-preview .bn-inline-content code,
+.quipu-inline-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.85em;
+  background-color: var(--muted);
+  color: var(--foreground);
+  border-radius: 0.25rem;
+  padding: 0.08em 0.3em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Inline Markdown ==highlight== in BlockNote editor, static document previews, and note cards. */
+.bn-editor mark,
+.highlight-preview mark,
+.note-preview-highlight {
+  background-color: var(--note-highlight);
+  color: inherit;
+  border-radius: 0.18em;
+  padding: 0 0.1em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Preserved text selection highlight while the Cmd+K link popover holds focus. */
+.bn-editor .quipu-link-selection {
+  background-color: color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 2px;
+}

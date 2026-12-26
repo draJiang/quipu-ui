@@ -1,0 +1,37 @@
+main {
+  --surface: #fff; --canvas: #f5f5f4; --fg: #1c1c1c; --muted: #737373; --border: #0001;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  height: 100dvh; display: grid; grid-template-rows: auto minmax(0,1fr) auto;
+  background: var(--canvas); color: var(--fg);
+}
+main.night { --canvas: #18181b; --surface: #232326; --fg: #fafafa; --muted: #aaa; --border: #fff2 }
+header, footer, .tools, .actions, main :is(header,footer) button { display: flex; align-items: center }
+header { height: 58px; gap: 6px; padding: 0 20px; background: var(--surface); border-bottom: 1px solid var(--border) }
+header img { height: 34px; margin-left: -5px }
+header strong { font-size: 17px; letter-spacing: -.6px }
+header .divider { color: var(--muted); opacity: .55; margin: 0 7px }
+header h1 { font-size: 14px; font-weight: 500; flex: 1; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+header .actions { padding-right: 8px; border-right: 1px solid var(--border) }
+main :is(header,footer) button {
+  justify-content: center; min-width: 34px; height: 34px; padding: 0 8px;
+  background: none; color: inherit; border: none; border-radius: 8px;
+  cursor: pointer; font: inherit; font-weight: 500; font-size: 13px; gap: 8px;
+}
+main :is(header,footer) button:hover:enabled { background: var(--border) }
+main button:disabled { opacity: .3; cursor: default }
+header svg, footer svg { width: 17px; height: 17px; stroke-width: 1.8 }
+main header .download { background: var(--fg); color: var(--surface); padding: 0 13px; margin-left: 5px }
+main header button.download:hover:enabled { background: var(--fg); opacity: .8 }
+footer { padding: 0 20px 16px; justify-content: space-between; gap: 12px }
+.hint { font-size: 13px; color: var(--muted); white-space: pre-wrap }
+.tools { padding: 3px; background: var(--surface); border-radius: 12px; box-shadow: 0 1px 4px #0001; border: 1px solid var(--border) }
+.tools output { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 46px; text-align: center }
+.q-frame[data-kind=custom] h2 { font-size: 21px; letter-spacing: -.6px; margin: 3px 0 10px }
+@media (max-width: 700px) {
+  header { padding: 0 10px; gap: 2px; height: 50px }
+  header strong, .divider, .hint, .download span { display: none }
+  main header .download { margin-left: 0; padding: 0 8px }
+  header .actions { padding-right: 0; border: none }
+  footer { justify-content: center; padding: 6px 0 12px }
+  header h1 { font-size: 13px; margin-left: 4px }
+}

@@ -1,0 +1,67 @@
+{
+  "name": "@quipu/ui",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./board": {
+      "types": "./dist/BoardViewer.d.ts",
+      "import": "./dist/BoardViewer.js"
+    },
+    "./document": {
+      "types": "./dist/DocumentView.d.ts",
+      "import": "./dist/DocumentView.js"
+    },
+    "./styles.css": {
+      "types": "./dist/styles.css.d.ts",
+      "default": "./dist/styles.css"
+    },
+    "./engine/*": {
+      "types": "./dist/engine/*.d.ts",
+      "import": "./dist/engine/*.js"
+    },
+    "./document.css": "./dist/document.css"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0"
+  },
+  "dependencies": {
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1"
+  },
+  "scripts": {
+    "prepare": "npm run build",
+    "build": "tsc -p tsconfig.json && node build.mjs",
+    "typecheck": "tsc -p tests/tsconfig.json",
+    "test": "npm run typecheck && node --test tests/*.test.ts && playwright test --config tests/playwright.config.ts",
+    "demo": "vite demo",
+    "standalone": "node demo/standalone.mjs"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/draJiang/quipu-ui.git"
+  },
+  "devDependencies": {
+    "lucide-react": "1.69.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@playwright/test": "1.64.1",
+    "@types/node": "24.10.0",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.3.6",
+    "postcss": "8.5.32"
+  }
+}
