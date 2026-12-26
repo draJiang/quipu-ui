@@ -59,18 +59,17 @@ export function SharedBoard({ initial }: { initial: BoardScene }) {
 
 ## 交互
 
-- 拖动背景平移。白板获得焦点后，触控板滚动平移，捏合或 Ctrl / Command 加滚轮缩放。也支持双指触屏缩放。
-- 拖动未聚焦卡片调整位置。单击卡片进入阅读，允许选择、复制、滚动和点击链接。聚焦时从顶部拖动条移动。Esc 取消手势或退出阅读。
-- 从边缘圆点拖到另一张卡片，或点一个圆点再点目标。键盘聚焦卡片按方向键微调，Shift 加速。在源和目标连接点上分别按 Enter 也能连接。
-- 窄屏轻触打开阅读视图。点 **Connect cards** 后依次点两张卡片，即可建立连接。
+- **平移与框选**：可编辑模式下左键拖空白框选多选（支持 `Shift` 点选），按住 `Space` + 左键、中键或触控板双指滚动平移；触屏单指与只读模式仍左键拖空白平移。支持双指触屏缩放与 `Ctrl / Command + 滚轮` 缩放。
+- **卡片编辑与缩放**：拖动卡片调整位置（支持多选同步拖拽与智能对齐吸附，按住 `Shift` 轴锁、`Ctrl / Command` 暂停吸附、`Alt / Option` 拖拽复制）；选中卡片边缘/四角可缩放；双击空白画布、空白右键 **New text card** 或工具栏 **Text** 模式新建透明无边框 `text` 卡片；双击 `text` / `note` 卡片进入行内 Markdown 编辑（`⌘/Ctrl+Enter` 或失焦提交，`Esc` 取消）。
+- **单点悬停连线与选中连线工具栏**：桌面指针悬停卡片或分组边缘中段 `1/3` 区域时仅在 Canvas 叠层显示 1 个最近边圆点，拖拽或点击即可连线；选中连线后两端显示圆形重连手柄，并弹出共享浮层工具栏（5 色切换、编辑标签、循环切换箭头方向、删除），也支持双击连线行内编辑标签；保留窄屏触控 **Connect cards** 按钮与键盘聚焦端口连接兜底。
+- **分组与右键菜单**：多选卡片弹出 **Group** 浮层（或 `⌘/Ctrl+G`）创建分组并进入命名；拖动分组标题连带移动内部卡片与嵌套分组，拖拽缩放自动纳管/释放卡片，拖动普通卡片进出分组自动更新成员关系；支持单卡、多选卡、分组及空白画布的 Radix 右键菜单（5 色改色、Group、Duplicate、Delete、Rename、Ungroup、New text card）。
+- **键盘快捷键**：`Backspace / Delete` 删除选中连线和卡片，选中分组时仅解散分组（保留卡片）；`Esc` 依次退出菜单/编辑态/创建工具/手势/选区。
 
-- 拖动时对齐卡片边缘、中心和等间距位置。吸附范围为屏幕上 6 像素。按住 Shift 锁定方向，Ctrl 或 Command 暂停吸附，松开即可恢复。
-- 按住 Alt / Option 拖动生成副本。原卡和原连线留在原处。松开才提交新 ID。Esc、失去焦点或触控取消都不会提交修改。
-- 拖动卡片或连线靠近边缘时自动平移。可分别通过 features 中的 snap、clone、autoPan 关闭这些功能。关闭 move 也会禁用复制。
+## 独立使用绘制与共享 Chrome 模块
 
-## 独立使用绘制模块
-
-已有交互控制器的宿主可以按需导入纯 ESM 模块。例如从 `@quipu/ui/engine/camera` 导入坐标变换，从 `@quipu/ui/engine/drag` 导入 DragResolver，从 `@quipu/ui/engine/scene-store` 导入 BoardSceneStore。拖动中的预览和松手提交使用同一套坐标计算，辅助线由 OverlayRenderer 绘制。宿主负责手势状态、选区、文档 ID 以及最终如何保存。
+已有交互控制器的宿主可以按需导入纯 ESM 模块：
+- `@quipu/ui/engine/camera` / `drag` / `scene-store` / `card-link-zones` / `link-dot` / `overlay-renderer` / `static-renderer`：共享坐标变换、单点悬停与圆形端点手柄绘制、吸附与场景渲染。
+- `@quipu/ui/chrome` 与 `@quipu/ui/chrome.css`：共享 `EdgeFloatingToolbar`、`EdgeLabelEditor`、`ColorSwatch`、`BoardContextMenu`、`GroupRenameEditor`、`GroupMenuButton` 与 `MultiSelectionBar`。
 
 `@quipu/ui/document.css` 是含 :root 和 :host 规则的完整文档样式，只适合独立应用或 Shadow DOM。嵌入网页使用 `@quipu/ui/styles.css`，其中的文档样式已限制在 .q-ui 容器内。
 

@@ -5,6 +5,13 @@ import { arrowRotationForSide, computeBezierEdge, oppositeLinkSide } from "./bez
 import { worldRectToScreen, worldToScreen } from "./camera.js";
 import { BoardSceneStore, EDGE_NOTE_MIN_ZOOM } from "./scene-store.js";
 import { edgeStroke, drawArrowhead, drawCard, drawEdge, drawEdgeNotePill, drawGroupLabel, traceRoundedRect, type CardCoverProvider, type CardTileProvider } from "./static-renderer.js";
+import {
+  LINK_DOT_RADIUS,
+  drawAnchorDot,
+  drawHoveredLinkDot,
+  drawSelectedEdgeEndpointHandles,
+  drawTargetHalo,
+} from "./link-dot.js";
 import type {
   BoardCameraState,
   BoardThemeTokens,
@@ -12,8 +19,6 @@ import type {
   Rect,
   Size,
 } from "./types.js";
-
-const LINK_DOT_RADIUS = 5;
 
 function crisp(v: number): number {
   return Math.round(v) + 0.5;
@@ -164,40 +169,6 @@ function drawPreviewArrowhead(
   ctx.restore();
 }
 
-function drawAnchorDot(
-  ctx: CanvasRenderingContext2D,
-  pt: Point,
-  radius: number,
-  fill: string,
-  stroke: string,
-  lineWidth = 2,
-  shape: "circle" | "square" = "circle",
-): void {
-  ctx.save();
-  if (shape === "square") {
-    traceRoundedRect(ctx, pt.x - radius, pt.y - radius, radius * 2, radius * 2, 2);
-  } else {
-    ctx.beginPath();
-    ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
-  }
-  ctx.fillStyle = fill;
-  ctx.fill();
-  ctx.lineWidth = lineWidth;
-  ctx.strokeStyle = stroke;
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawTargetHalo(ctx: CanvasRenderingContext2D, pt: Point, color: string): void {
-  ctx.save();
-  ctx.globalAlpha = 0.22;
-  ctx.beginPath();
-  ctx.arc(pt.x, pt.y, 11, 0, Math.PI * 2);
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.restore();
-}
-
 function tangentAngle(from: Point, to: Point, fallback: number): number {
   const dx = to.x - from.x;
   const dy = to.y - from.y;
@@ -290,57 +261,14 @@ export class OverlayRenderer {
       ctx.restore();
     }
 
-    // 2. Selected edge endpoint affordances (signals reconnectable handles).
+    // 2. Selected edge endpoint affordances (circular reconnect handles).
     const hoveredLink = store.getHoveredLink();
-    let hoveredMatchesSelectedEnd = false;
-    if (chrome.selectedEdgeIds.size > 0 && !overlay.linkPreview) {
-      for (const edgeId of chrome.selectedEdgeIds) {
-        const edge = store.getEdge(edgeId);
-        if (!edge) continue;
-        const geom = store.getEdgeGeometry(edge);
-        if (!geom) continue;
-        const color = edgeStroke(edge, theme, true);
-        const ends: Array<{ pt: Point; hovered: boolean }> = [
-          {
-            pt: worldToScreen(camera, { x: geom.sx, y: geom.sy }),
-            hovered: Boolean(
-              hoveredLink
-              && hoveredLink.nodeId === edge.source
-              && hoveredLink.side === edge.sourceSide,
-            ),
-          },
-          {
-            pt: worldToScreen(camera, { x: geom.tx, y: geom.ty }),
-            hovered: Boolean(
-              hoveredLink
-              && hoveredLink.nodeId === edge.target
-              && hoveredLink.side === edge.targetSide,
-            ),
-          },
-        ];
-        for (const end of ends) {
-          if (end.hovered) {
-            hoveredMatchesSelectedEnd = true;
-            drawTargetHalo(ctx, end.pt, color);
-            drawAnchorDot(ctx, end.pt, 6, theme.handleFill, color, 2, "square");
-          } else {
-            drawAnchorDot(ctx, end.pt, 5, theme.handleFill, color, 1.5, "square");
-          }
-        }
-      }
-    }
+    const hoveredMatchesSelectedEnd = !overlay.linkPreview
+      ? drawSelectedEdgeEndpointHandles(ctx, store, camera, theme, chrome.selectedEdgeIds, hoveredLink)
+      : false;
 
     // 3. Hovered link anchor dot (read live from store so moving across card edges updates immediately).
-    if (hoveredLink && !overlay.gesturing && !hoveredMatchesSelectedEnd) {
-      const anchorWorld = store.getLinkAnchorWorld({
-        nodeId: hoveredLink.nodeId,
-        side: hoveredLink.side,
-      });
-      if (anchorWorld) {
-        const pt = worldToScreen(camera, anchorWorld);
-        drawAnchorDot(ctx, pt, LINK_DOT_RADIUS, theme.selection, theme.handleFill, 2);
-      }
-    }
+    drawHoveredLinkDot(ctx, store, camera, theme, hoveredLink, overlay.gesturing || hoveredMatchesSelectedEnd);
 
     // 4. Active drag-link / reconnect Bezier preview + snapped target highlight.
     if (overlay.linkPreview) {

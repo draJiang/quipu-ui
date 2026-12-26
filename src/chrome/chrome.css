@@ -1,0 +1,278 @@
+/* Shared floating toolbars, inline editors, color swatches, and Radix context menus. */
+
+.q-chrome-surface {
+  --q-popover: var(--popover, #ffffff);
+  --q-popover-fg: var(--popover-foreground, #171717);
+  --q-chrome-border: var(--border, #e5e5e5);
+  --q-chrome-muted: var(--muted, #f4f4f5);
+  --q-chrome-muted-fg: var(--muted-foreground, #737373);
+  --q-chrome-accent: var(--board-selection, #0059dc);
+  --q-chrome-destructive: var(--color-destructive, #dc2626);
+  --q-chrome-ring: var(--ring, #a3a3a3);
+  font-family: var(--quipu-font-sans, system-ui, -apple-system, sans-serif);
+  color: var(--q-popover-fg);
+  box-sizing: border-box;
+}
+
+.q-chrome-surface *,
+.q-chrome-surface *::before,
+.q-chrome-surface *::after {
+  box-sizing: border-box;
+}
+
+[data-theme="dark"] .q-chrome-surface,
+.q-chrome-surface[data-theme="dark"],
+.dark .q-chrome-surface {
+  --q-popover: var(--popover, #1f1f23);
+  --q-popover-fg: var(--popover-foreground, #f5f5f5);
+  --q-chrome-border: var(--border, #353535);
+  --q-chrome-muted: var(--muted, #2c2c30);
+  --q-chrome-muted-fg: var(--muted-foreground, #a1a1aa);
+  --q-chrome-accent: var(--board-selection, #4c8dff);
+  --q-chrome-destructive: var(--color-destructive, #f87171);
+  --q-chrome-ring: var(--ring, #737373);
+}
+
+.q-color-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border-style: solid;
+  border-width: 1.5px;
+}
+
+.q-floating-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  border-radius: 6px;
+  border: 1px solid var(--q-chrome-border);
+  background: var(--q-popover);
+  color: var(--q-popover-fg);
+  padding: 2px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.q-toolbar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--q-popover-fg);
+  cursor: pointer;
+  outline: none;
+  transition: background-color 120ms ease, color 120ms ease, transform 120ms ease;
+}
+
+.q-toolbar-btn:hover,
+.q-toolbar-btn:focus-visible {
+  background: var(--q-chrome-muted);
+}
+
+.q-toolbar-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--q-chrome-ring);
+}
+
+.q-toolbar-swatch-btn {
+  border-radius: 9999px;
+}
+
+.q-toolbar-swatch-btn:hover {
+  transform: scale(1.1);
+}
+
+.q-toolbar-btn-danger:hover,
+.q-toolbar-btn-danger:focus-visible {
+  color: var(--q-chrome-destructive);
+}
+
+.q-toolbar-icon {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.q-toolbar-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--q-chrome-border);
+  flex-shrink: 0;
+}
+
+.q-edge-label-editor {
+  display: block;
+  resize: none;
+  overflow: hidden;
+  border-radius: 6px;
+  border: 1px solid var(--q-chrome-accent);
+  background: var(--q-popover);
+  color: var(--q-popover-fg);
+  padding: 4px 8px;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  outline: none;
+}
+
+.q-edge-label-editor::placeholder {
+  color: var(--q-chrome-muted-fg);
+}
+
+.q-group-rename-input {
+  height: 24px;
+  width: 160px;
+  border-radius: 4px;
+  border: 1px solid var(--q-chrome-border);
+  background: var(--q-popover);
+  color: var(--q-popover-fg);
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  outline: none;
+}
+
+.q-group-rename-input:focus-visible {
+  border-color: var(--q-chrome-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--q-chrome-accent) 28%, transparent);
+}
+
+.q-group-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--q-popover-fg);
+  cursor: pointer;
+}
+
+.q-group-menu-btn:hover,
+.q-group-menu-btn:focus-visible {
+  background: var(--q-chrome-muted);
+}
+
+.q-selection-bar {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--q-chrome-border);
+  background: var(--q-popover);
+  color: var(--q-chrome-muted-fg);
+  padding: 2px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+
+.q-selection-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--q-popover-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.q-selection-bar-btn:hover,
+.q-selection-bar-btn:focus-visible {
+  background: var(--q-chrome-muted);
+}
+
+.q-context-menu {
+  z-index: 60;
+  min-width: 184px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--q-chrome-border);
+  background: var(--q-popover);
+  color: var(--q-popover-fg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
+  outline: none;
+  user-select: none;
+}
+
+.q-menu-color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+.q-menu-color-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  cursor: pointer;
+  outline: none;
+  transition: transform 120ms ease;
+}
+
+.q-menu-color-item:hover,
+.q-menu-color-item[data-highlighted] {
+  transform: scale(1.1);
+}
+
+.q-menu-color-item:focus-visible,
+.q-menu-color-item[data-highlighted] {
+  box-shadow: 0 0 0 2px var(--q-chrome-ring);
+}
+
+.q-menu-sep {
+  height: 1px;
+  margin: 4px -4px;
+  background: var(--q-chrome-border);
+}
+
+.q-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--q-popover-fg);
+  cursor: pointer;
+  outline: none;
+}
+
+.q-menu-item[data-highlighted],
+.q-menu-item:focus-visible {
+  background: var(--q-chrome-muted);
+}
+
+.q-menu-item-danger {
+  color: var(--q-chrome-destructive);
+}
+
+.q-menu-item-danger[data-highlighted],
+.q-menu-item-danger:focus-visible {
+  background: color-mix(in srgb, var(--q-chrome-destructive) 10%, transparent);
+  color: var(--q-chrome-destructive);
+}

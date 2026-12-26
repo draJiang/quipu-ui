@@ -86,7 +86,7 @@ export const CardFrame = memo(function CardFrame({
     "--q-fg": palette.fg, "--q-muted": palette.muted, "--q-link": palette.link,
     "--q-border": palette.border,
   } as CSSProperties;
-  return <article className="q-ui q-frame" data-kind={card.kind} data-theme={theme} style={style}>
+  return <article className="q-ui q-frame" data-kind={card.kind} data-color={color} data-theme={theme} style={style}>
     {children ?? (card.kind === "image"
       ? src ? <img src={src} alt={card.alt ?? card.title ?? ""} draggable={false} />
         : <span>{card.alt || "Image unavailable"}</span>

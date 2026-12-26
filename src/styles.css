@@ -25,11 +25,43 @@
   box-shadow: 0 1px 4px #00000012; overflow: auto; overscroll-behavior: contain;
   scrollbar-width: thin; overflow-wrap: anywhere;
 }
+.q-frame[data-kind=text][data-color=default] {
+  border-color: transparent;
+  box-shadow: none;
+}
+.q-board[data-editable] .q-node:hover > .q-content > .q-frame[data-kind=text][data-color=default] {
+  border-color: color-mix(in srgb, var(--border) 75%, transparent);
+}
 .q-frame[data-kind=image] { padding: 0; display: grid; place-items: center; overflow: hidden }
 .q-frame[data-kind=image] > img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain }
 .q-frame .note-preview-title { margin: .25rem 0 .75rem }
 .q-frame .q-source { color: var(--muted-foreground); font-size: .8125rem; margin-bottom: .75rem }
 .q-frame .quipu-highlight-quote { --highlight-bar-color: #e8b235; margin: 0 0 .75rem; }
+.q-text-placeholder {
+  color: var(--muted-foreground);
+  opacity: .6;
+  font-size: .875rem;
+  user-select: none;
+}
+.q-card-editor {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+.q-card-editor::placeholder {
+  color: var(--muted-foreground);
+  opacity: .65;
+}
 .q-document { overflow-wrap: anywhere }
 .q-document .bn-editor > :first-child { margin-top: 0 }
 .q-document .bn-editor > :last-child { margin-bottom: 0 }
@@ -50,18 +82,18 @@
 
 .q-board {
   position: relative; isolation: isolate; overflow: hidden; width: 100%; height: 100%;
-  outline: none; touch-action: none; user-select: none; -webkit-user-select: none; cursor: grab;
+  outline: none; touch-action: none; user-select: none; -webkit-user-select: none;
 }
-.q-board:active { cursor: grabbing }
 .q-board > canvas { position: absolute; inset: 0; pointer-events: none }
 .q-world { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none }
 .q-node {
   position: absolute; pointer-events: auto; border-radius: 12px;
   outline: none; touch-action: none;
 }
-.q-node:focus-visible, .q-active, .q-armed { outline: calc(2px * var(--q-inverse)) solid var(--q-accent) }
+.q-selected { outline: calc(1.5px * var(--q-inverse)) solid var(--q-accent) }
+.q-node:focus-visible, .q-active, .q-editing, .q-armed { outline: calc(2px * var(--q-inverse)) solid var(--q-accent) }
 .q-content { width: 100%; height: 100%; pointer-events: none }
-.q-active .q-content { pointer-events: auto; user-select: text; -webkit-user-select: text; cursor: auto }
+.q-active .q-content, .q-editing .q-content { pointer-events: auto; user-select: text; -webkit-user-select: text; cursor: auto }
 .q-grip {
   position: absolute; top: 0; left: 0; right: 0; height: 16px; cursor: grab; border-radius: 12px 12px 0 0;
 }
@@ -69,6 +101,8 @@
   content: ""; position: absolute; top: 5px; left: calc(50% - 14px);
   border-radius: 8px; background: var(--q-accent); width: 28px; height: 3px; opacity: .5;
 }
+
+/* Keyboard-only connection ports. Pointer hover uses Readspace's single Canvas overlay dot. */
 .q-ui .q-port {
   position: absolute; width: 28px; height: 28px; border: 0; border-radius: 50%;
   padding: 0; margin: 0; display: grid; place-items: center;
@@ -83,20 +117,37 @@
   content: ""; display: block; width: 10px; height: 10px; border-radius: 50%;
   border: 2px solid var(--q-accent); background: white; box-sizing: border-box;
 }
-.q-node:is(:hover,:focus-within,.q-armed,.q-active) .q-port { opacity: 1; pointer-events: auto }
-.q-port:is(:hover,:focus-visible)::after, .q-armed .q-port::after { background: var(--q-accent); scale: 1.25 }
+.q-port:focus-visible, .q-armed .q-port { opacity: 1 }
+.q-port:focus-visible::after, .q-armed .q-port::after { background: var(--q-accent); scale: 1.25 }
+
 .q-board[data-connecting], .q-board[data-connecting] .q-node { cursor: crosshair }
+.q-chrome-layer {
+  position: absolute; inset: 0; pointer-events: none; z-index: 20;
+}
+.q-chrome-abs {
+  position: absolute; pointer-events: auto;
+}
+.q-chrome-edge-menu {
+  position: absolute; pointer-events: auto;
+  width: max-content; max-width: calc(100% - 1rem);
+  transform: translate(-50%, -100%);
+  flex-wrap: wrap;
+}
+.q-chrome-edge-edit {
+  position: absolute; pointer-events: auto; transform-origin: center;
+}
+.q-chrome-group {
+  position: absolute; pointer-events: auto; display: flex; align-items: center;
+  transform: translateY(-50%);
+}
 .q-reader {
   position: absolute; inset: 0; background: Canvas; display: flex;
-  flex-direction: column; cursor: auto; user-select: text; -webkit-user-select: text;
+  flex-direction: column; cursor: auto; user-select: text; -webkit-user-select: text; z-index: 30;
 }
 .q-reader > button { text-align: left; color: var(--q-accent); border: 0; background: transparent; padding: 12px 16px }
 .q-reader .q-frame { flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; touch-action: pan-y }
-@media (hover: none) {
-  .q-node:focus-within .q-port, .q-active .q-port { width: 38px; height: 38px }
-}
 .q-ui .q-connect-tool {
-  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 25;
   font-size: 14px; font-weight: 500; padding: 9px 16px; border: 1px solid var(--border);
   background: Canvas; border-radius: 22px; white-space: nowrap;
 }

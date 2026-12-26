@@ -22,6 +22,14 @@
       "types": "./dist/DocumentView.d.ts",
       "import": "./dist/DocumentView.js"
     },
+    "./chrome": {
+      "types": "./dist/chrome/index.d.ts",
+      "import": "./dist/chrome/index.js"
+    },
+    "./chrome.css": {
+      "types": "./dist/chrome.css.d.ts",
+      "default": "./dist/chrome.css"
+    },
     "./styles.css": {
       "types": "./dist/styles.css.d.ts",
       "default": "./dist/styles.css"
@@ -33,9 +41,12 @@
     "./document.css": "./dist/document.css"
   },
   "peerDependencies": {
-    "react": "^19.0.0"
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   },
   "dependencies": {
+    "@radix-ui/react-dropdown-menu": "^2.1.16",
+    "lucide-react": "^0.545.0 || ^1.0.0",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1"
   },
@@ -53,7 +64,6 @@
     "url": "git+https://github.com/draJiang/quipu-ui.git"
   },
   "devDependencies": {
-    "lucide-react": "1.69.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "@playwright/test": "1.64.1",

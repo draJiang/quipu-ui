@@ -11,5 +11,11 @@ sheet.walkRules(rule => {
   if (!selectors.length) return rule.remove();
   rule.selectors = selectors.map(s => s === ":root" ? ".q-ui" : ":where(.q-ui) " + s);
 });
-writeFileSync("dist/styles.css", sheet.toString() + "\n" + readFileSync("src/styles.css", "utf8"));
+const chromeCss = "src/chrome/chrome.css";
+copyFileSync(chromeCss, "dist/chrome.css");
+writeFileSync("dist/chrome.css.d.ts", "export {};\n");
+writeFileSync(
+  "dist/styles.css",
+  sheet.toString() + "\n" + readFileSync("src/styles.css", "utf8") + "\n" + readFileSync(chromeCss, "utf8"),
+);
 writeFileSync("dist/styles.css.d.ts", "export {};\n");

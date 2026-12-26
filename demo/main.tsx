@@ -1,7 +1,7 @@
 import { StrictMode, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Download, Maximize, Minus, Moon, Plus, Redo2, RotateCcw, Sun, Undo2 } from "lucide-react";
-import { BoardViewer, type BoardScene, type BoardHandle, type Card } from "@quipu/ui";
+import { Download, Maximize, Minus, Moon, MousePointer2, Plus, Redo2, RotateCcw, Sun, Type, Undo2 } from "lucide-react";
+import { BoardViewer, type BoardCreationTool, type BoardScene, type BoardHandle, type Card } from "@quipu/ui";
 import "@quipu/ui/styles.css";
 import { initial } from "./example";
 import "./style.css";
@@ -37,6 +37,7 @@ function Demo() {
   const viewer = useRef<BoardHandle>(null);
   const [dark, setDark] = useState(false);
   const [zoom, setZoom] = useState(1);
+  const [creationTool, setCreationTool] = useState<BoardCreationTool>("select");
   const [history, setHistory] = useState([initial]);
   const [index, setIndex] = useState(0);
   const scene = history[index]!;
@@ -61,12 +62,17 @@ function Demo() {
       <button title="Download JSON" className="download" onClick={() => download(scene)}><Download /><span>Download JSON</span></button>
     </header>
     <BoardViewer ref={viewer} scene={scene} theme={dark ? "dark" : "light"}
+      creationTool={creationTool} onCreationToolChange={setCreationTool}
       renderCard={customCard} onChange={readOnly ? undefined : save} onZoomChange={setZoom} />
     <footer>
       <div className="hint">
-        {readOnly ? "Click a card to read" : "Drag a card to move it  ·  Drag from an edge dot to connect"}
+        {readOnly ? "Click a card to read" : "Drag empty space to select  ·  Hold Space to pan  ·  Double-click blank to add text"}
       </div>
       <div className="tools">
+        {!readOnly && <>
+          <button title="Select" aria-pressed={creationTool === "select"} onClick={() => setCreationTool("select")}><MousePointer2 /></button>
+          <button title="Text" aria-pressed={creationTool === "text"} onClick={() => setCreationTool(creationTool === "text" ? "select" : "text")}><Type /></button>
+        </>}
         <button title="Zoom out" onClick={() => viewer.current?.zoomBy(1/1.25)}><Minus /></button>
         <output>{Math.round(zoom * 100)}%</output>
         <button title="Zoom in" onClick={() => viewer.current?.zoomBy(1.25)}><Plus /></button>

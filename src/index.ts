@@ -2,5 +2,38 @@
 
 export { BoardViewer } from "./BoardViewer.js";
 export { CardFrame, DocumentView } from "./DocumentView.js";
-export { applyBoardEdit } from "./scene.js";
+export {
+  CARD_MIN_SIZE,
+  GROUP_PAD,
+  applyBoardEdit,
+  computeGroupFrame,
+  nextGroupName,
+  settleMovedCards,
+} from "./scene.js";
+export {
+  BoardContextMenu,
+  ColorSwatch,
+  EdgeFloatingToolbar,
+  EdgeLabelEditor,
+  GroupMenuButton,
+  GroupRenameEditor,
+  MultiSelectionBar,
+  computeEdgeLabelEditorPosition,
+  computeEdgeToolbarPosition,
+} from "./chrome/index.js";
+export type {
+  BoardContextMenuProps,
+  BoardContextMenuSession,
+  BoardContextMenuTarget,
+  BoardMenuAnchor,
+  ColorSwatchProps,
+  EdgeFloatingToolbarProps,
+  EdgeGeometryStoreLike,
+  EdgeLabelEditorPosition,
+  EdgeLabelEditorProps,
+  EdgeToolbarPosition,
+  GroupMenuButtonProps,
+  GroupRenameEditorProps,
+  MultiSelectionBarProps,
+} from "./chrome/index.js";
 export type * from "./types.js";
