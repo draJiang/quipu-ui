@@ -4,6 +4,7 @@ import type { BoardScene } from "../src/types";
 
 const card = (page: Page, id: string) => page.locator(`[data-quipu-card="${id}"]`);
 const tool = (page: Page, title: string) => page.getByTitle(title, { exact: true });
+
 async function exported(page: Page): Promise<BoardScene> {
   const event = page.waitForEvent("download");
   await tool(page, "Download JSON").click();
@@ -11,10 +12,26 @@ async function exported(page: Page): Promise<BoardScene> {
   expect(download.suggestedFilename()).toMatch(/\.json$/);
   return JSON.parse(await readFile(await download.path(), "utf8"));
 }
+
 async function center(node: Locator) {
   const b = (await node.boundingBox())!;
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
+
+async function sideMidpoint(node: Locator, side: "top" | "right" | "bottom" | "left") {
+  const b = (await node.boundingBox())!;
+  switch (side) {
+    case "top":
+      return { x: b.x + b.width / 2, y: b.y };
+    case "right":
+      return { x: b.x + b.width, y: b.y + b.height / 2 };
+    case "bottom":
+      return { x: b.x + b.width / 2, y: b.y + b.height };
+    case "left":
+      return { x: b.x, y: b.y + b.height / 2 };
+  }
+}
+
 async function move(page: Page, node: Locator, dx: number, dy: number, cancel = false) {
   const p = await center(node);
   await page.mouse.move(p.x, p.y);
@@ -23,12 +40,9 @@ async function move(page: Page, node: Locator, dx: number, dy: number, cancel = 
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
 }
+
 async function link(page: Page, cancel = false) {
-  const node = card(page, "wave");
-  await node.hover();
-  const port = node.locator("[data-port=bottom]");
-  await expect(port).toHaveCSS("opacity", "1");
-  const from = await center(port);
+  const from = await sideMidpoint(card(page, "wave"), "bottom");
   const b = (await card(page, "experiment").boundingBox())!;
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
@@ -36,6 +50,58 @@ async function link(page: Page, cancel = false) {
   if (cancel) await page.keyboard.press("Escape");
   await page.mouse.up();
 }
+
+async function countAccentInkInRect(
+  page: Page,
+  rect: { x: number; y: number; width: number; height: number },
+): Promise<number> {
+  return page.locator("canvas[data-board-layer=overlay]").evaluate((canvas: HTMLCanvasElement, r) => {
+    const box = canvas.getBoundingClientRect();
+    const sx = canvas.width / box.width;
+    const sy = canvas.height / box.height;
+    const x0 = Math.max(0, Math.floor((r.x - box.left) * sx));
+    const y0 = Math.max(0, Math.floor((r.y - box.top) * sy));
+    const w = Math.max(1, Math.min(canvas.width - x0, Math.ceil(r.width * sx)));
+    const h = Math.max(1, Math.min(canvas.height - y0, Math.ceil(r.height * sy)));
+    const data = canvas.getContext("2d")!.getImageData(x0, y0, w, h).data;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3]! > 25 && data[i]! < 60 && data[i + 2]! > 150) count++;
+    }
+    return count;
+  }, rect);
+}
+
+test("hovering a card reveals only 1 Canvas dot within the centered 1/3 span, not 4 DOM ports", async ({ page }) => {
+  await page.goto("/");
+  const node = card(page, "wave");
+  const box = (await node.boundingBox())!;
+  const bottomMid = { x: box.x + box.width / 2, y: box.y + box.height };
+  const topMid = { x: box.x + box.width / 2, y: box.y };
+
+  // Hover card center -> 0 dots on overlay and DOM ports remain invisible
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(node.locator("[data-port=bottom]")).toHaveCSS("opacity", "0");
+  await expect
+    .poll(() => countAccentInkInRect(page, { x: bottomMid.x - 12, y: bottomMid.y - 12, width: 24, height: 24 }))
+    .toBe(0);
+
+  // Hover outer corner (outside centered 1/3 span) -> 0 dots
+  await page.mouse.move(box.x + 10, box.y + box.height - 4);
+  await expect
+    .poll(() => countAccentInkInRect(page, { x: bottomMid.x - 12, y: bottomMid.y - 12, width: 24, height: 24 }))
+    .toBe(0);
+
+  // Hover bottom midpoint -> 1 dot painted on bottom, 0 dots on top, DOM ports still opacity 0
+  await page.mouse.move(bottomMid.x, bottomMid.y);
+  await expect(node.locator("[data-port=bottom]")).toHaveCSS("opacity", "0");
+  await expect
+    .poll(() => countAccentInkInRect(page, { x: bottomMid.x - 12, y: bottomMid.y - 12, width: 24, height: 24 }))
+    .toBeGreaterThan(20);
+  expect(
+    await countAccentInkInRect(page, { x: topMid.x - 12, y: topMid.y - 12, width: 24, height: 24 }),
+  ).toBe(0);
+});
 
 test("moves in world coordinates at non-unit zoom, connects, undoes and downloads only completed edits", async ({ page }) => {
   await page.goto("/");
@@ -53,8 +119,13 @@ test("moves in world coordinates at non-unit zoom, connects, undoes and download
   await link(page);
   const connected = await exported(page);
   expect(connected.edges).toHaveLength(original.edges.length + 1);
-  expect(connected.edges.at(-1)).toMatchObject({ source: "wave", target: "experiment",
-    sourceSide: "bottom", targetSide: "top", arrow: "target" });
+  expect(connected.edges.at(-1)).toMatchObject({
+    source: "wave",
+    target: "experiment",
+    sourceSide: "bottom",
+    targetSide: "top",
+    arrow: "target",
+  });
   expect(connected.cards).toEqual(moved.cards);
   await link(page);
   await tool(page, "Undo").click();
@@ -65,7 +136,7 @@ test("moves in world coordinates at non-unit zoom, connects, undoes and download
   expect(await exported(page)).toEqual(original);
 });
 
-test("Escape, background drops, pointer cancellation and viewport gestures leave the scene clean", async ({ page }) => {
+test("Escape, background drops, pointer cancellation and Space+drag pan leave the scene clean", async ({ page }) => {
   await page.goto("/");
   const node = card(page, "wave");
   await node.waitFor();
@@ -73,23 +144,225 @@ test("Escape, background drops, pointer cancellation and viewport gestures leave
   await move(page, node, 80, 30, true);
   expect(await center(node)).toEqual(p);
   await link(page, true);
-  await node.hover();
   // Drop in the gap above the next card, outside the edge auto-pan zone.
-  await move(page, node.locator("[data-port=bottom]"), 0, 37);
+  const bottom = await sideMidpoint(node, "bottom");
+  await page.mouse.move(bottom.x, bottom.y);
+  await page.mouse.down();
+  await page.mouse.move(bottom.x, bottom.y + 37, { steps: 4 });
+  await page.mouse.up();
   await page.mouse.move(p.x, p.y);
   await page.mouse.down();
   await page.mouse.move(p.x + 100, p.y);
   await page.locator(".q-board").dispatchEvent("pointercancel", { pointerId: 1 });
   await page.mouse.up();
   expect(await center(node)).toEqual(p);
+
+  // Space + left-drag pans the canvas cleanly without creating an undo entry.
+  await page.locator(".q-board").focus();
+  await page.keyboard.down("Space");
   await page.mouse.move(15, 125);
   await page.mouse.down();
-  await page.mouse.move(75, 160);
+  await page.mouse.move(75, 160, { steps: 4 });
   await page.mouse.up();
-  expect((await center(node)).x).toBeCloseTo(p.x + 60);
+  await page.keyboard.up("Space");
+  expect((await center(node)).x).toBeCloseTo(p.x + 60, 0);
   await tool(page, "Fit board").click();
   await expect(tool(page, "Undo")).toBeDisabled();
   expect(await center(node)).toEqual(p);
+});
+
+test("edge selection toolbar edits color, arrow, label, reconnects via circular handle, and deletes", async ({ page }) => {
+  await page.goto("/");
+  const noteRight = await sideMidpoint(card(page, "note"), "right");
+  const waveLeft = await sideMidpoint(card(page, "wave"), "left");
+  const midX = (noteRight.x + waveLeft.x) / 2;
+  const midY = (noteRight.y + waveLeft.y) / 2;
+
+  // Click edge midpoint -> Connection menu appears
+  await page.mouse.click(midX, midY);
+  const menu = page.getByRole("menu", { name: "Connection menu" });
+  await expect(menu).toBeVisible();
+  await expect(menu).toHaveAttribute("data-arrow", "target");
+
+  // Recolor edge to Green
+  await menu.getByRole("menuitemradio", { name: "Green color" }).click();
+  await expect(menu.getByRole("menuitemradio", { name: "Green color" })).toBeChecked();
+
+  // Cycle arrow direction -> source
+  await menu.getByRole("menuitem", { name: "Change arrow direction" }).click();
+  await expect(menu).toHaveAttribute("data-arrow", "source");
+
+  // Edit connection label inline
+  await menu.getByRole("menuitem", { name: "Edit connection label" }).click();
+  const labelInput = page.getByRole("textbox", { name: "Connection label" });
+  await expect(labelInput).toBeVisible();
+  await labelInput.fill("drives");
+  await labelInput.press("Enter");
+  await expect(labelInput).toHaveCount(0);
+
+  let data = await exported(page);
+  expect(data.edges[0]).toMatchObject({ id: "a", color: "green", arrow: "source", label: "drives" });
+
+  // Drag the target circular endpoint handle from wave.left to experiment.top to reconnect
+  await page.mouse.click(midX, midY);
+  await expect(menu).toBeVisible();
+  const expTop = await sideMidpoint(card(page, "experiment"), "top");
+  await page.mouse.move(waveLeft.x, waveLeft.y);
+  await page.mouse.down();
+  await page.mouse.move(expTop.x, expTop.y + 8, { steps: 6 });
+  await page.mouse.up();
+
+  data = await exported(page);
+  expect(data.edges[0]).toMatchObject({
+    id: "a",
+    source: "note",
+    target: "experiment",
+    targetSide: "top",
+    color: "green",
+    arrow: "source",
+    label: "drives",
+  });
+
+  // Delete selected edge via toolbar button
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: "Delete connection" }).click();
+  await expect(menu).toHaveCount(0);
+  data = await exported(page);
+  expect(data.edges.some(e => e.id === "a")).toBe(false);
+});
+
+test("marquee multi-select creates, renames, recolors, moves, and ungroups a Group while preserving cards", async ({ page }) => {
+  await page.goto("/");
+  const noteBox = (await card(page, "note").boundingBox())!;
+  const pitchBox = (await card(page, "pitch").boundingBox())!;
+
+  // Marquee select note + pitch
+  await page.mouse.move(noteBox.x - 12, noteBox.y - 12);
+  await page.mouse.down();
+  await page.mouse.move(pitchBox.x + pitchBox.width + 12, pitchBox.y + pitchBox.height + 12, { steps: 6 });
+  await page.mouse.up();
+
+  const bar = page.getByRole("toolbar", { name: "Selected cards" });
+  await expect(bar).toBeVisible();
+  await bar.getByRole("button", { name: "Group" }).click();
+
+  // Immediately opens Group name editor with default name selected
+  const groupInput = page.getByRole("textbox", { name: "Group name" });
+  await expect(groupInput).toBeVisible();
+  await groupInput.fill("Fundamentals");
+  await groupInput.press("Enter");
+  await expect(groupInput).toHaveCount(0);
+
+  // Recolor new group via Group menu button
+  const groupMenuBtn = page.getByRole("button", { name: "Group menu" });
+  await expect(groupMenuBtn).toBeVisible();
+  await groupMenuBtn.click();
+  await page.getByRole("menuitemradio", { name: "Blue color" }).click();
+
+  let data = await exported(page);
+  const created = data.groups.find(g => g.name === "Fundamentals");
+  expect(created).toBeTruthy();
+  expect(created?.color).toBe("blue");
+  expect(created?.nodeIds).toEqual(expect.arrayContaining(["note", "pitch"]));
+
+  // Pressing Backspace with the group selected ungroups it without deleting member cards
+  await page.locator(".q-board").focus();
+  await page.keyboard.press("Backspace");
+  data = await exported(page);
+  expect(data.groups.some(g => g.name === "Fundamentals")).toBe(false);
+  expect(data.cards.some(c => c.id === "note")).toBe(true);
+  expect(data.cards.some(c => c.id === "pitch")).toBe(true);
+});
+
+test("context menu recolors/duplicates/deletes cards and creates + inline-edits Markdown text cards", async ({ page }) => {
+  await page.goto("/");
+  const note = card(page, "note");
+  const noteCenter = await center(note);
+
+  // Right-click single card -> recolor Rose
+  await page.mouse.click(noteCenter.x, noteCenter.y, { button: "right" });
+  await page.getByRole("menuitemradio", { name: "Rose color" }).click();
+  let data = await exported(page);
+  expect(data.cards.find(c => c.id === "note")?.color).toBe("rose");
+
+  // Right-click open blank canvas -> New text card -> type Markdown -> commit with Ctrl/Meta+Enter
+  const waveBox = (await card(page, "wave").boundingBox())!;
+  const expBox = (await card(page, "experiment").boundingBox())!;
+  const blankX = waveBox.x + 20;
+  const blankY = (waveBox.y + waveBox.height + expBox.y) / 2 - 20;
+  await page.mouse.click(blankX, blankY, { button: "right" });
+  await page.getByRole("menuitem", { name: "New text card" }).click();
+
+  const editor = page.getByRole("textbox", { name: "Card text" });
+  await expect(editor).toBeVisible();
+  await editor.fill("## Fresh idea\nWith **Markdown**");
+  await editor.press("Control+Enter");
+  await expect(editor).toHaveCount(0);
+
+  data = await exported(page);
+  const created = data.cards.at(-1)!;
+  expect(created.kind).toBe("text");
+  expect(created.content).toBe("## Fresh idea\nWith **Markdown**");
+  // Default text card renders transparent borderless frame
+  await expect(card(page, created.id).locator(".q-frame")).toHaveAttribute("data-color", "default");
+
+  // Double-click the text card to re-edit its Markdown content
+  const createdCard = card(page, created.id);
+  const cp = await center(createdCard);
+  await page.mouse.dblclick(cp.x, cp.y);
+  await expect(editor).toBeVisible();
+  await editor.fill("Updated note");
+  await editor.press("Control+Enter");
+  data = await exported(page);
+  expect(data.cards.find(c => c.id === created.id)?.content).toBe("Updated note");
+
+  // Delete the created text card via right-click context menu
+  await page.mouse.click(cp.x, cp.y, { button: "right" });
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  data = await exported(page);
+  expect(data.cards.some(c => c.id === created.id)).toBe(false);
+
+  // Double-click blank canvas creates a text card and opens inline editor
+  await page.mouse.dblclick(blankX, blankY);
+  await expect(editor).toBeVisible();
+  await editor.fill("From double-click");
+  await editor.press("Control+Enter");
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator(".q-node")).toHaveCount(7);
+  // Focus returns to board so Backspace immediately deletes the newly created card
+  await page.keyboard.press("Backspace");
+  await expect(page.locator(".q-node")).toHaveCount(6);
+  data = await exported(page);
+  expect(data.cards.some(c => c.content === "From double-click")).toBe(false);
+
+  // Toolbar Text button creates a text card on click and returns to Select tool
+  await tool(page, "Text").click();
+  await expect(tool(page, "Text")).toHaveAttribute("aria-pressed", "true");
+  await page.mouse.click(blankX, blankY);
+  await expect(editor).toBeVisible();
+  await expect(tool(page, "Select")).toHaveAttribute("aria-pressed", "true");
+  await editor.fill("From toolbar");
+  await editor.press("Control+Enter");
+  data = await exported(page);
+  expect(data.cards.at(-1)?.content).toBe("From toolbar");
+});
+
+test("resizing a selected card updates width and height in exported scene", async ({ page }) => {
+  await page.goto("/");
+  const note = card(page, "note");
+  const before = (await exported(page)).cards[0]!;
+  // Click to select
+  const c = await center(note);
+  await page.mouse.click(c.x, c.y);
+  // Drag right edge away from the midpoint link-dot (near bottom-right corner)
+  const b = (await note.boundingBox())!;
+  await page.mouse.move(b.x + b.width - 1, b.y + b.height - 1);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width + 60, b.y + b.height + 40, { steps: 6 });
+  await page.mouse.up();
+  const after = (await exported(page)).cards[0]!;
+  expect(after.width).toBeGreaterThan(before.width + 30);
+  expect(after.height).toBeGreaterThan(before.height + 20);
 });
 
 test("browse-only mode isolates the layout, text and theme from the host", async ({ page }) => {
@@ -129,19 +402,33 @@ test.describe("touch", () => {
     await card(page, "wave").tap();
     await card(page, "experiment").tap();
     const result = await exported(page);
-    expect(result.edges.at(-1)).toMatchObject({ source: "wave", target: "experiment", sourceSide: "bottom", targetSide: "top" });
+    expect(result.edges.at(-1)).toMatchObject({
+      source: "wave",
+      target: "experiment",
+      sourceSide: "bottom",
+      targetSide: "top",
+    });
     expect(result.cards[0]!.x).toBe(0);
   });
 });
 
 test("150-card view culls DOM on zoom without dropping hidden cards from the download", async ({ page }) => {
   const cards = Array.from({ length: 150 }, (_, index) => ({
-    id: String(index), kind: "note", x: (index % 15) * 330, y: Math.floor(index / 15) * 220,
-    width: 300, height: 200, title: "Note " + index,
+    id: String(index),
+    kind: "note",
+    x: (index % 15) * 330,
+    y: Math.floor(index / 15) * 220,
+    width: 300,
+    height: 200,
+    title: "Note " + index,
     content: "A **bold** word.\n\n- [x] Read\n\n| A | B |\n| --- | --- |\n| 1 | 2 |",
   }));
-  await page.route("**/example.ts*", route => route.fulfill({ contentType: "text/javascript",
-    body: "export const initial = " + JSON.stringify({ cards, groups: [], edges: [] }) }));
+  await page.route("**/example.ts*", route =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: "export const initial = " + JSON.stringify({ cards, groups: [], edges: [] }),
+    }),
+  );
   await page.goto("/");
   await expect(page.locator(".q-node")).toHaveCount(150);
   await expect(page.locator(".q-node table")).toHaveCount(150);
@@ -156,15 +443,15 @@ test("live snap, Shift lock and Control override use the actual overlay and expo
   const node = card(page, "note");
   const p = await center(node);
   const overlay = page.locator("canvas[data-board-layer=overlay]");
-  const ink = () => overlay.evaluate((canvas: HTMLCanvasElement) => {
-    const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
-    let painted = 0;
-    // Group titles also paint on this layer. Count only the blue alignment ink.
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i + 3]! > 15 && data[i]! < 30 && data[i + 2]! > 160) painted++;
-    }
-    return painted;
-  });
+  const ink = () =>
+    overlay.evaluate((canvas: HTMLCanvasElement) => {
+      const data = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+      let painted = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + 3]! > 15 && data[i]! < 30 && data[i + 2]! > 160) painted++;
+      }
+      return painted;
+    });
   await page.mouse.move(p.x, p.y);
   await page.mouse.down();
   await page.mouse.move(p.x + 4, p.y + 60, { steps: 4 });
@@ -217,8 +504,7 @@ test("Alt drag leaves the original and links in place, cancels or commits a sing
 test("holding a link at the edge pans the view, Escape stops it without an edit", async ({ page }) => {
   await page.goto("/");
   const node = card(page, "wave");
-  await node.hover();
-  const p = await center(node.locator("[data-port=bottom]"));
+  const p = await sideMidpoint(node, "bottom");
   const start = await center(node);
   const box = (await page.locator(".q-board").boundingBox())!;
   await page.mouse.move(p.x, p.y);

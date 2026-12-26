@@ -1,103 +1,650 @@
 "use client";
 
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
-  type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactElement } from "react";
-import { applyWheelCamera, clampCameraCoordinate, screenToWorld, fitWorldBounds, panByScreenDelta, zoomAtScreenPoint }
-  from "./engine/camera.js";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
+import {
+  BoardContextMenu,
+  EdgeFloatingToolbar,
+  EdgeLabelEditor,
+  GroupMenuButton,
+  GroupRenameEditor,
+  MultiSelectionBar,
+  computeEdgeLabelEditorPosition,
+  computeEdgeToolbarPosition,
+  type BoardContextMenuSession,
+} from "./chrome/index.js";
+import {
+  computeEdgeAutoPanDelta,
+  createAutoPanArmState,
+  updateAutoPanArmState,
+  type AutoPanArmState,
+} from "./engine/auto-pan.js";
 import { oppositeLinkSide } from "./engine/bezier.js";
-import { boardThemeTokens, type BoardCameraState, type Point } from "./engine/types.js";
-import { createStore, linkPreview, paint, type LinkStart } from "./board-runtime.js";
-import { DragResolver, DRAG_THRESHOLD_PX } from "./engine/drag.js";
-import type { AlignmentGuideState } from "./engine/alignment-guides.js";
-import { computeEdgeAutoPanDelta, createAutoPanArmState, updateAutoPanArmState,
-  type AutoPanArmState } from "./engine/auto-pan.js";
+import {
+  applyWheelCamera,
+  clampCameraCoordinate,
+  fitWorldBounds,
+  panByScreenDelta,
+  screenToWorld,
+  visibleWorldRect,
+  worldToScreen,
+  zoomAtScreenPoint,
+} from "./engine/camera.js";
+import { normalizeCardColor, type CardColor } from "./engine/card-colors.js";
+import { DRAG_THRESHOLD_PX, DragResolver } from "./engine/drag.js";
+import { cursorForResizeHandle, resolvePointerHover } from "./engine/link-dot.js";
+import {
+  GROUP_MENU_GAP_PX,
+  measureGroupLabelScreenMetrics,
+  resizeCardRect,
+  resizeGroupFrame,
+} from "./engine/scene-store.js";
+import { rectsIntersect } from "./engine/spatial-grid.js";
+import {
+  boardThemeTokens,
+  type BoardCameraState,
+  type LinkArrow,
+  type Point,
+  type Rect,
+  type ResizeHandle,
+} from "./engine/types.js";
+import { createStore, linkPreview, paint, syncStoreScene, type LinkStart } from "./board-runtime.js";
 import { CardFrame } from "./DocumentView.js";
-import { applyBoardEdit } from "./scene.js";
-import type { BoardEdit, BoardProps, Card, CardFrameProps, Edge, Side } from "./types.js";
+import { applyBoardEdit, computeGroupFrame, nextGroupName } from "./scene.js";
+import type { BoardEdit, BoardProps, BoardScene, Card, Edge, Side } from "./types.js";
 
-type Modifiers = Pick<PointerEvent, "shiftKey" | "ctrlKey" | "metaKey">;
-type Moving = Point & { id: string; clone: boolean; guides: AlignmentGuideState | null };
+const SIDES: readonly Side[] = ["top", "right", "bottom", "left"];
+const DEFAULT_TEXT_CARD_SIZE = { width: 320, height: 96 };
+const DUPLICATE_OFFSET_WORLD = 28;
 
-type Gesture = {
-  currentCamera: BoardCameraState;
-  modifiers: Modifiers;
-  arm?: AutoPanArmState;
-  start: Point;
-  camera: BoardCameraState;
-  scene: BoardProps["scene"];
-  dragged: boolean;
-} & (
-  | { kind: "pan"; id: number }
-  | { kind: "card"; id: number; card: Card; clone: boolean }
-  | { kind: "link"; id: number; from: LinkStart }
-  | { kind: "pinch"; distance: number }
-);
-
-const sides: Side[] = ["left", "top", "right", "bottom"];
-const midpoint = (a: Point, b: Point) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
-
-function nextId() {
-  return Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, "0")).join("");
-}
-
-function connection(from: LinkStart, to: LinkStart): Edge {
-  return { id: nextId(), source: from.nodeId, sourceSide: from.side,
-    target: to.nodeId, targetSide: to.side, arrow: "target" };
-}
-
-const Body = memo(function Body({ renderCard, ...props }: CardFrameProps & Pick<BoardProps, "renderCard">) {
-  return <CardFrame {...props}>{renderCard?.(props.card)}</CardFrame>;
+const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+const normalizeRect = (a: Point, b: Point): Rect => ({
+  x: Math.min(a.x, b.x),
+  y: Math.min(a.y, b.y),
+  width: Math.abs(b.x - a.x),
+  height: Math.abs(b.y - a.y),
 });
 
-/** Changes are controlled by the host. The source scene never sees a partially
- * dragged position, a cancelled link, or navigation-only updates. */
+interface Modifiers {
+  shiftKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+}
+
+type GestureCommon = {
+  camera: BoardCameraState;
+  currentCamera: BoardCameraState;
+  scene: BoardProps["scene"];
+  dragged: boolean;
+  modifiers: Modifiers;
+  arm?: AutoPanArmState;
+};
+
+type Gesture =
+  | (GestureCommon & { kind: "pinch"; start: Point; distance: number })
+  | (GestureCommon & { kind: "pan"; id: number; start: Point })
+  | (GestureCommon & {
+      kind: "card";
+      id: number;
+      start: Point;
+      startWorld: Point;
+      card: Card;
+      clone: boolean;
+      shiftKey: boolean;
+      origins: Map<string, Point>;
+      coDragOrigins: Map<string, Point>;
+      groupOrigins: Map<string, Rect>;
+    })
+  | (GestureCommon & {
+      kind: "resize-card";
+      id: number;
+      start: Point;
+      startWorld: Point;
+      cardId: string;
+      handle: ResizeHandle;
+      originRect: Rect;
+      minWidth: number;
+      minHeight: number;
+      keepAspectRatio: boolean;
+    })
+  | (GestureCommon & {
+      kind: "group";
+      id: number;
+      start: Point;
+      startWorld: Point;
+      groupId: string;
+      originFrame: Rect;
+      memberOrigins: Map<string, Point>;
+      nestedGroupOrigins: Map<string, Rect>;
+      selectionCards?: Map<string, Point>;
+      selectionGroups?: Map<string, Rect>;
+    })
+  | (GestureCommon & {
+      kind: "resize-group";
+      id: number;
+      start: Point;
+      startWorld: Point;
+      groupId: string;
+      handle: ResizeHandle;
+      originFrame: Rect;
+    })
+  | (GestureCommon & {
+      kind: "link";
+      id: number;
+      start: Point;
+      from: LinkStart;
+      reconnectEdgeId?: string;
+      movingEnd?: "source" | "target";
+    })
+  | (GestureCommon & {
+      kind: "marquee";
+      id: number;
+      start: Point;
+      startWorld: Point;
+    });
+
+interface LiveTransform {
+  cardRects?: ReadonlyMap<string, Rect>;
+  cloneGhosts?: readonly { source: Card; x: number; y: number }[];
+}
+
+function nextId() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable
+    || Boolean(target.closest("input, textarea, select, [contenteditable='true']"))
+  );
+}
+
+const Body = memo(function Body({
+  card,
+  renderCard,
+  theme,
+  resolveImage,
+  onOpenReference,
+  editable,
+}: Pick<BoardProps, "renderCard" | "resolveImage" | "onOpenReference"> & {
+  card: Card;
+  theme: "light" | "dark";
+  editable: boolean;
+}) {
+  const custom = renderCard?.(card);
+  const emptyTextPlaceholder =
+    custom === undefined && editable && card.kind === "text" && !(card.content ?? "").trim() ? (
+      <div className="q-text-placeholder">Double-click to edit</div>
+    ) : undefined;
+  return (
+    <CardFrame card={card} theme={theme} resolveImage={resolveImage} onOpenReference={onOpenReference}>
+      {custom ?? emptyTextPlaceholder}
+    </CardFrame>
+  );
+});
+
+function CardTextEditor({
+  card,
+  theme,
+  onCommit,
+  onCancel,
+}: {
+  card: Card;
+  theme: "light" | "dark";
+  onCommit: (content: string) => void;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState(card.content ?? "");
+  const committed = useRef(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  }, []);
+
+  const commit = (value: string) => {
+    if (committed.current) return;
+    committed.current = true;
+    onCommit(value);
+  };
+
+  return (
+    <CardFrame card={card} theme={theme}>
+      <textarea
+        ref={textareaRef}
+        data-card-editor=""
+        aria-label="Card text"
+        placeholder="Write Markdown..."
+        value={draft}
+        className="q-card-editor nodrag nopan nowheel"
+        onChange={event => setDraft(event.target.value)}
+        onPointerDown={event => event.stopPropagation()}
+        onDoubleClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if (event.nativeEvent.isComposing || event.key === "Process") return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            committed.current = true;
+            onCancel();
+          } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={event => commit(event.currentTarget.value)}
+      />
+    </CardFrame>
+  );
+}
+
+/**
+ * Controlled interactive board viewer/editor.
+ * Omit `onChange` for browse-only mode.
+ */
 export function BoardViewer({
-  scene, onChange, features, onFocusCard, onZoomChange, renderCard, resolveImage,
-  onOpenReference, theme = "light", className = "", label = "Whiteboard", ref,
-}: BoardProps): ReactElement {
+  scene,
+  onChange,
+  features,
+  creationTool = "select",
+  onCreationToolChange,
+  theme = "light",
+  renderCard,
+  resolveImage,
+  onOpenReference,
+  onFocusCard,
+  onZoomChange,
+  ref,
+  className = "",
+  label = "Board",
+}: BoardProps) {
   const surface = useRef<HTMLDivElement>(null);
   const base = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLCanvasElement>(null);
+  const selectionBarRef = useRef<HTMLDivElement>(null);
+  const edgeMenuRef = useRef<HTMLDivElement>(null);
+  const edgeEditRef = useRef<HTMLDivElement>(null);
+  const groupChromeRef = useRef<HTMLDivElement>(null);
+
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture | null>(null);
+  const panFrame = useRef<number | null>(null);
+  const paintFrame = useRef<number | null>(null);
+  const spaceHeldRef = useRef(false);
+  const menuKeyRef = useRef(0);
+  const pendingSelectGroupIdRef = useRef<string | null>(null);
+  const pendingEditGroupIdRef = useRef<string | null>(null);
+  const pendingEditCardIdRef = useRef<string | null>(null);
+
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<BoardCameraState | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [liveTransform, setLiveTransform] = useState<LiveTransform | null>(null);
   const [armed, setArmed] = useState<LinkStart | null>(null);
   const [pair, setPair] = useState<{ source?: string } | null>(null);
-  const [preview, setPreview] = useState<ReturnType<typeof linkPreview>>(null);
-  const [moving, setMoving] = useState<Moving | null>(null);
-  const panFrame = useRef<number | null>(null);
-  const canMove = !!onChange && features?.move !== false;
-  const canConnect = !!onChange && features?.connect !== false;
+  const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [editingCardId, setEditingCardId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<BoardContextMenuSession | null>(null);
+  const [cursor, setCursor] = useState<string>("default");
 
-  const cards = useMemo(() => new Map(scene.cards.map(c => [c.id, c])), [scene]);
-  const store = useMemo(() => createStore(scene), [scene]);
-  const bounds = useMemo(() => ({ x: 0, y: 0, ...size }), [size]);
-  const resolver = useMemo(() => new DragResolver(store, () => bounds), [store, bounds]);
-  const fit = useMemo(() => fitWorldBounds(store.getContentBounds(), size, .085), [store, size]);
+  const [store] = useState(() => createStore(scene));
+  const resolver = useMemo(() => new DragResolver(store), [store]);
+  const cards = useMemo(() => new Map(scene.cards.map(c => [c.id, c])), [scene.cards]);
+
+  const editable = Boolean(onChange);
+  const canMove = editable && features?.move !== false;
+  const canConnect = editable && features?.connect !== false;
+  const canSnap = editable && features?.snap !== false;
+  const canClone = canMove && features?.clone !== false;
+  const canAutoPan = editable && features?.autoPan !== false;
+  const canResize = editable && features?.resize !== false;
+  const canGroups = editable && features?.groups !== false;
+  const canEditEdges = editable && features?.editEdges !== false;
+  const canEditText = editable && features?.editText !== false;
+  const canCreateText = editable && features?.createText !== false;
+  const canDelete = editable && features?.delete !== false;
+  const canRecolor = editable && features?.recolor !== false;
+  const canMarquee = editable && features?.marquee !== false;
+  const canContextMenu = editable && features?.contextMenu !== false;
+
+  const isPlacingText = creationTool === "text" && canCreateText;
+  const narrow = size.width > 0 && size.width < 640;
+  const reader = narrow && active ? cards.get(active) : undefined;
+
+  const contentBounds = useMemo(() => {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const card of scene.cards) {
+      minX = Math.min(minX, card.x);
+      minY = Math.min(minY, card.y);
+      maxX = Math.max(maxX, card.x + card.width);
+      maxY = Math.max(maxY, card.y + card.height);
+    }
+    for (const group of scene.groups) {
+      minX = Math.min(minX, group.x);
+      minY = Math.min(minY, group.y);
+      maxX = Math.max(maxX, group.x + group.width);
+      maxY = Math.max(maxY, group.y + group.height);
+    }
+    if (!Number.isFinite(minX)) return null;
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }, [scene.cards, scene.groups]);
+
+  const fit = useMemo(
+    () => (size.width ? fitWorldBounds(contentBounds, size, 0.1, 1) : { x: 0, y: 0, zoom: 1 }),
+    [contentBounds, size],
+  );
   const camera = view ?? fit;
-  const narrow = size.width > 0 && size.width < 600;
-  const reader = narrow && active ? cards.get(active) : null;
-  const focus = useCallback((id: string | null) => {
-    setActive(id);
-    onFocusCard?.(id);
-  }, [onFocusCard]);
+  const bounds: Rect = useMemo(() => ({ x: 0, y: 0, ...size }), [size]);
+
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+  const sizeRef = useRef(size);
+  sizeRef.current = size;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const sceneRef = useRef(scene);
+  sceneRef.current = scene;
+
+  const chrome = useSyncExternalStore(
+    cb => store.subscribeChrome(cb),
+    () => store.getChromeSnapshot(),
+    () => store.getChromeSnapshot(),
+  );
+
+  const selectedSingleEdgeId =
+    canEditEdges && chrome.selectedEdgeIds.size === 1
+      ? [...chrome.selectedEdgeIds][0] ?? null
+      : null;
+
+  const selectedEdge = useMemo(
+    () => (selectedSingleEdgeId ? scene.edges.find(e => e.id === selectedSingleEdgeId) ?? null : null),
+    [scene.edges, selectedSingleEdgeId],
+  );
+  const edgeForMenu = !isPlacingText && !editingEdgeId && !contextMenu ? selectedEdge : null;
+  const edgeForEdit =
+    !isPlacingText && editingEdgeId ? scene.edges.find(e => e.id === editingEdgeId) ?? null : null;
+
+  const multiSelection =
+    !isPlacingText && canGroups && chrome.selectedCardIds.size > 1 ? chrome.selectedCardIds : null;
+
+  const groupIdForChrome =
+    !isPlacingText && canGroups
+      ? editingGroupId ?? chrome.selectedGroupId ?? chrome.hoveredGroupId
+      : null;
+  const groupForChrome = useMemo(
+    () => (groupIdForChrome ? scene.groups.find(g => g.id === groupIdForChrome) ?? null : null),
+    [scene.groups, groupIdForChrome],
+  );
+
+  const schedulePaint = useCallback(() => {
+    if (paintFrame.current !== null) return;
+    paintFrame.current = requestAnimationFrame(() => {
+      paintFrame.current = null;
+      if (!base.current || !top.current) return;
+      paint(base.current, top.current, store, cameraRef.current, sizeRef.current, themeRef.current);
+    });
+  }, [store]);
+
+  const paintNow = useCallback(() => {
+    if (paintFrame.current !== null) {
+      cancelAnimationFrame(paintFrame.current);
+      paintFrame.current = null;
+    }
+    if (!base.current || !top.current) return;
+    paint(base.current, top.current, store, cameraRef.current, sizeRef.current, themeRef.current);
+  }, [store]);
+
+  const focus = useCallback(
+    (id: string | null) => {
+      setActive(prev => {
+        if (prev !== id) onFocusCard?.(id);
+        return id;
+      });
+      store.setActiveCard(id);
+    },
+    [onFocusCard, store],
+  );
 
   const stopAutoPan = useCallback(() => {
-    if (panFrame.current !== null) cancelAnimationFrame(panFrame.current);
-    panFrame.current = null;
+    if (panFrame.current !== null) {
+      cancelAnimationFrame(panFrame.current);
+      panFrame.current = null;
+    }
   }, []);
+
   const cancel = useCallback(() => {
     stopAutoPan();
-    gesture.current = null;
+    const el = surface.current;
+    for (const id of pointers.current.keys()) {
+      if (el?.hasPointerCapture(id)) el.releasePointerCapture(id);
+    }
     pointers.current.clear();
-    setMoving(null);
-    setPreview(null);
+    const hadGesture = gesture.current !== null;
+    gesture.current = null;
+    setLiveTransform(null);
     setArmed(null);
     setPair(null);
-  }, [stopAutoPan]);
+    if (hadGesture) {
+      syncStoreScene(store, sceneRef.current);
+    }
+    store.setOverlay({
+      gesturing: false,
+      linkPreview: null,
+      alignmentGuides: null,
+      marqueeScreen: null,
+    });
+    paintNow();
+  }, [paintNow, stopAutoPan, store]);
+
+  const commit = useCallback(
+    (edit: BoardEdit): BoardScene => {
+      const next = applyBoardEdit(sceneRef.current, edit);
+      if (next !== sceneRef.current) onChange?.(next, edit);
+      else syncStoreScene(store, sceneRef.current);
+      return next;
+    },
+    [onChange, store],
+  );
+
+  const createTextCardAt = useCallback(
+    (worldPt: Point, placement: "center" | "top-left" = "center") => {
+      if (!canCreateText) return;
+      const id = nextId();
+      const x = clampCameraCoordinate(
+        placement === "center" ? worldPt.x - DEFAULT_TEXT_CARD_SIZE.width / 2 : worldPt.x,
+      );
+      const y = clampCameraCoordinate(
+        placement === "center" ? worldPt.y - DEFAULT_TEXT_CARD_SIZE.height / 2 : worldPt.y,
+      );
+      const card: Card = {
+        id,
+        kind: "text",
+        x,
+        y,
+        width: DEFAULT_TEXT_CARD_SIZE.width,
+        height: DEFAULT_TEXT_CARD_SIZE.height,
+        content: "",
+      };
+      setContextMenu(null);
+      setEditingEdgeId(null);
+      setEditingGroupId(null);
+      pendingEditCardIdRef.current = id;
+      commit({ type: "create-card", card });
+      onCreationToolChange?.("select");
+    },
+    [canCreateText, commit, onCreationToolChange],
+  );
+
+  // Sync scene into the persistent BoardSceneStore and apply pending selection/edit intents.
+  useLayoutEffect(() => {
+    syncStoreScene(store, scene);
+    const pendingGroupId = pendingSelectGroupIdRef.current;
+    if (pendingGroupId && scene.groups.some(g => g.id === pendingGroupId)) {
+      pendingSelectGroupIdRef.current = null;
+      store.setSelectedGroup(pendingGroupId);
+    }
+    const pendingEditGroupId = pendingEditGroupIdRef.current;
+    if (pendingEditGroupId && scene.groups.some(g => g.id === pendingEditGroupId)) {
+      pendingEditGroupIdRef.current = null;
+      setEditingGroupId(pendingEditGroupId);
+    }
+    const pendingEditCardId = pendingEditCardIdRef.current;
+    if (pendingEditCardId && scene.cards.some(c => c.id === pendingEditCardId)) {
+      pendingEditCardIdRef.current = null;
+      store.setSelectedCards([pendingEditCardId]);
+      focus(pendingEditCardId);
+      setEditingCardId(pendingEditCardId);
+    }
+    setActive(id => (id && cards.has(id) ? id : null));
+    setEditingCardId(id => (id && cards.has(id) ? id : null));
+    setEditingEdgeId(id => (id && scene.edges.some(e => e.id === id) ? id : null));
+    setEditingGroupId(id => (id && scene.groups.some(g => g.id === id) ? id : null));
+    paintNow();
+  }, [scene, cards, focus, paintNow, store]);
+
+  useLayoutEffect(() => {
+    store.setEditingGroup(editingGroupId);
+    paintNow();
+    return () => {
+      store.setEditingGroup(null);
+    };
+  }, [editingGroupId, paintNow, store]);
+
+  useLayoutEffect(() => {
+    store.setEditingEdge(editingEdgeId);
+    paintNow();
+    return () => {
+      store.setEditingEdge(null);
+    };
+  }, [editingEdgeId, paintNow, store]);
+
+  // Repaint on camera, size, theme, or store updates.
+  useLayoutEffect(() => {
+    paintNow();
+  }, [camera, size, theme, paintNow]);
+
+  useEffect(() => {
+    const unsubStatic = store.subscribeStatic(schedulePaint);
+    const unsubOverlay = store.subscribeOverlay(schedulePaint);
+    return () => {
+      unsubStatic();
+      unsubOverlay();
+      if (paintFrame.current !== null) {
+        cancelAnimationFrame(paintFrame.current);
+        paintFrame.current = null;
+      }
+    };
+  }, [schedulePaint, store]);
+
+  // Imperatively reposition floating Layer 4 chrome without React re-renders during pan/zoom/drag.
+  useLayoutEffect(() => {
+    const syncChrome = () => {
+      const cam = cameraRef.current;
+      const vp = sizeRef.current;
+      const overlay = store.getOverlay();
+      const hideWhileGesturing = overlay.gesturing;
+
+      const bar = selectionBarRef.current;
+      if (bar && multiSelection) {
+        bar.hidden = hideWhileGesturing || Boolean(overlay.marqueeScreen) || Boolean(overlay.linkPreview);
+        if (!bar.hidden) {
+          let x = Infinity;
+          let y = Infinity;
+          for (const id of multiSelection) {
+            const card = store.getCard(id);
+            if (!card) continue;
+            x = Math.min(x, card.x);
+            y = Math.min(y, card.y);
+          }
+          if (Number.isFinite(x) && Number.isFinite(y)) {
+            const topLeft = worldToScreen(cam, { x, y });
+            bar.style.left = `${Math.round(Math.max(4, Math.min(topLeft.x, vp.width - bar.offsetWidth - 4)))}px`;
+            bar.style.top = `${Math.round(Math.max(4, Math.min(topLeft.y - bar.offsetHeight - 8, vp.height - bar.offsetHeight - 4)))}px`;
+          }
+        }
+      }
+
+      const menu = edgeMenuRef.current;
+      if (menu && edgeForMenu) {
+        const hideMenu = hideWhileGesturing || Boolean(overlay.linkPreview);
+        menu.style.display = hideMenu ? "none" : "";
+        if (!hideMenu) {
+          const pos = computeEdgeToolbarPosition(
+            store,
+            edgeForMenu,
+            cam,
+            vp,
+            { width: menu.offsetWidth, height: menu.offsetHeight },
+          );
+          if (pos) {
+            menu.style.left = `${pos.left}px`;
+            menu.style.top = `${pos.top}px`;
+          }
+        }
+      }
+
+      const edgeEdit = edgeEditRef.current;
+      if (edgeEdit && edgeForEdit) {
+        const pos = computeEdgeLabelEditorPosition(store, edgeForEdit.id, cam);
+        if (pos) {
+          edgeEdit.style.left = `${pos.left}px`;
+          edgeEdit.style.top = `${pos.top}px`;
+          edgeEdit.style.transform = pos.transform;
+        }
+      }
+
+      const groupChrome = groupChromeRef.current;
+      if (groupChrome && groupForChrome) {
+        const hideGroupChrome = hideWhileGesturing && editingGroupId !== groupForChrome.id;
+        groupChrome.style.display = hideGroupChrome ? "none" : "";
+        const liveGroup = store.getGroup(groupForChrome.id) ?? groupForChrome;
+        const topLeft = worldToScreen(cam, { x: liveGroup.x, y: liveGroup.y });
+        const metrics = measureGroupLabelScreenMetrics(liveGroup.name, liveGroup.width, cam.zoom);
+        const isEditing = editingGroupId === liveGroup.id;
+        const left = isEditing
+          ? topLeft.x
+          : topLeft.x + metrics.endOffsetScreen + GROUP_MENU_GAP_PX;
+        const centerY = isEditing
+          ? Math.min(topLeft.y - 16, topLeft.y + metrics.centerYOffsetScreen)
+          : topLeft.y + metrics.centerYOffsetScreen;
+        groupChrome.style.left = `${Math.round(left)}px`;
+        groupChrome.style.top = `${Math.round(centerY)}px`;
+      }
+    };
+
+    syncChrome();
+    const unsubStatic = store.subscribeStatic(syncChrome);
+    const unsubOverlay = store.subscribeOverlay(syncChrome);
+    return () => {
+      unsubStatic();
+      unsubOverlay();
+    };
+  }, [store, camera, size, multiSelection, edgeForMenu, edgeForEdit, groupForChrome, editingGroupId]);
 
   useLayoutEffect(() => {
     const el = surface.current!;
@@ -107,18 +654,17 @@ export function BoardViewer({
       setSize({ width, height });
     });
     resize.observe(el);
-    window.addEventListener("blur", cancel);
+    const onBlur = () => {
+      spaceHeldRef.current = false;
+      cancel();
+    };
+    window.addEventListener("blur", onBlur);
     return () => {
       stopAutoPan();
       resize.disconnect();
-      window.removeEventListener("blur", cancel);
+      window.removeEventListener("blur", onBlur);
     };
   }, [cancel, stopAutoPan]);
-
-  useLayoutEffect(() => {
-    cancel();
-    setActive(id => id && cards.has(id) ? id : null);
-  }, [cards, canMove, canConnect, cancel]);
 
   useLayoutEffect(() => {
     const el = surface.current!;
@@ -129,121 +675,393 @@ export function BoardViewer({
       if (gesture.current) return;
       const rect = el.getBoundingClientRect();
       const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
-      setView(prev => applyWheelCamera(prev ?? fit, {
-        deltaX: e.deltaX, deltaY: e.deltaY, deltaMode: e.deltaMode,
-        ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey, anchor,
-      }));
+      setView(prev =>
+        applyWheelCamera(prev ?? fit, {
+          deltaX: e.deltaX,
+          deltaY: e.deltaY,
+          deltaMode: e.deltaMode,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          shiftKey: e.shiftKey,
+          anchor,
+        }),
+      );
     }
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
   }, [fit, reader]);
 
-  useEffect(() => { if (size.width) onZoomChange?.(camera.zoom); }, [camera.zoom, size.width, onZoomChange]);
+  useEffect(() => {
+    if (size.width) onZoomChange?.(camera.zoom);
+  }, [camera.zoom, size.width, onZoomChange]);
 
-  useImperativeHandle(ref, () => ({
-    fit() { cancel(); focus(null); setView(null); },
-    focusCard(id) {
-      const card = cards.get(id);
-      if (!card) return;
-      cancel();
-      focus(id);
-      setView(fitWorldBounds(card, size, .1, 1.4));
-      surface.current?.focus({ preventScroll: true });
-    },
-    zoomBy(factor) {
-      if (!Number.isFinite(factor) || factor <= 0) return;
-      cancel();
-      setView(prev => {
-        const current = prev ?? fit;
-        return zoomAtScreenPoint(current, { x: size.width / 2, y: size.height / 2 }, current.zoom * factor);
-      });
-    },
-  }), [cards, fit, size, cancel, focus]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      fit() {
+        cancel();
+        focus(null);
+        store.clearSelection();
+        setView(null);
+      },
+      focusCard(id) {
+        const card = cards.get(id);
+        if (!card) return;
+        cancel();
+        store.setSelectedCards([id]);
+        focus(id);
+        setView(fitWorldBounds(card, size, 0.1, 1.4));
+        surface.current?.focus({ preventScroll: true });
+      },
+      zoomBy(factor) {
+        if (!Number.isFinite(factor) || factor <= 0) return;
+        cancel();
+        setView(prev => {
+          const current = prev ?? fit;
+          return zoomAtScreenPoint(current, { x: size.width / 2, y: size.height / 2 }, current.zoom * factor);
+        });
+      },
+      createTextCard(atWorld) {
+        if (!canCreateText) return;
+        const target =
+          atWorld ?? screenToWorld(cameraRef.current, { x: sizeRef.current.width / 2, y: sizeRef.current.height / 2 });
+        createTextCardAt(target, "center");
+      },
+    }),
+    [canCreateText, cancel, cards, createTextCardAt, fit, focus, size, store],
+  );
 
-  // The same store and painters as the desktop. A move only invalidates the
-  // dragged geometry; an effect cleanup restores it even on Escape/cancel.
-  useLayoutEffect(() => {
-    const original = moving && !moving.clone && cards.get(moving.id);
-    if (moving && original) store.translateCards(new Map([[moving.id, moving]]));
-    store.setOverlay({ linkPreview: preview, alignmentGuides: moving?.guides ?? null });
-    paint(base.current!, top.current!, store, camera, size, theme);
-    return () => {
-      if (original) store.translateCards(new Map([[original.id, original]]));
-    };
-  }, [camera, size, theme, moving, preview, store, cards]);
-
-  function commit(edit: BoardEdit) {
-    const next = applyBoardEdit(scene, edit);
-    if (next !== scene) onChange?.(next, edit);
+  function local(e: { clientX: number; clientY: number }): Point {
+    const rect = surface.current!.getBoundingClientRect();
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
   }
 
-  function local(e: PointerEvent) {
-    const bounds = surface.current!.getBoundingClientRect();
-    return { x: e.clientX - bounds.left, y: e.clientY - bounds.top };
-  }
-
-  function down(e: PointerEvent<HTMLDivElement>) {
-    if (reader || (e.button !== 0 && e.button !== 1)) return;
-    const target = e.target as HTMLElement;
-    if (target.closest(".q-connect-tool")) return;
-    if (target.closest(".q-active .q-frame") && e.button === 0 && !armed) return;
-    if (pointers.current.size >= 2) return;
-    const start = local(e);
-    const id = e.pointerId;
-    e.preventDefault();
-    e.currentTarget.focus({ preventScroll: true });
-    e.currentTarget.setPointerCapture(id);
-    pointers.current.set(id, start);
-    const common = { camera, currentCamera: camera, scene, dragged: false, modifiers: modifiers(e) };
-    if (pointers.current.size === 2) {
-      stopAutoPan();
-      const first = pointers.current.values().next().value!;
-      setMoving(null);
-      setArmed(null);
-      setPreview(null);
-      gesture.current = { ...common, kind: "pinch", start: midpoint(first, start), distance: Math.max(1, distance(first, start)) };
-      return;
-    }
-    const item = target.closest<HTMLElement>("[data-quipu-card]");
-    const card = cards.get(item?.dataset.quipuCard ?? "");
-    const handle = target.closest<HTMLElement>("[data-port]")?.dataset.port as Side | undefined;
-    if (canConnect && card && (handle || armed) && e.button === 0) {
-      const from = armed ?? { nodeId: card.id, side: handle! };
-      gesture.current = { ...common, kind: "link", id, start, from };
-      setPreview(linkPreview(store, from, start, camera));
-    } else {
-      setArmed(null);
-      gesture.current = card && e.button === 0
-        ? { ...common, kind: "card", id, start, card, clone: e.altKey && features?.clone !== false }
-        : { ...common, kind: "pan", id, start };
-    }
-  }
-
-  function modifiers({ shiftKey, ctrlKey, metaKey }: Modifiers) {
+  function modifiers({ shiftKey, ctrlKey, metaKey }: Modifiers): Modifiers {
     return { shiftKey, ctrlKey, metaKey };
   }
 
-  function position(g: Extract<Gesture, { kind: "card" }>, screen: Point): Moving {
-    const { dx, dy, guides } = resolver.resolveCardDragDelta({
-      startWorld: screenToWorld(g.camera, g.start),
-      origins: new Map([[g.card.id, g.card]]),
-      groupOrigins: new Map(),
-      altClone: g.clone,
-    }, { screen, ...g.modifiers }, g.currentCamera, features?.snap !== false);
+  function groupCards(selectedIds: readonly string[]): boolean {
+    if (!canGroups) return false;
+    const nodeIds = [...new Set(selectedIds.filter(id => cards.has(id)))];
+    if (!nodeIds.length) return false;
+    const exact = sceneRef.current.groups.find(
+      g => g.nodeIds.length === nodeIds.length && g.nodeIds.every(id => nodeIds.includes(id)),
+    );
+    if (exact) {
+      focus(null);
+      store.setSelectedGroup(exact.id);
+      return true;
+    }
+    const frame = computeGroupFrame(sceneRef.current.cards, nodeIds);
+    if (!frame) return false;
+    const groupId = nextId();
+    const name = nextGroupName(sceneRef.current.groups);
+    focus(null);
+    setEditingEdgeId(null);
+    setEditingCardId(null);
+    pendingSelectGroupIdRef.current = groupId;
+    pendingEditGroupIdRef.current = groupId;
+    commit({ type: "create-group", group: { id: groupId, name, nodeIds, ...frame } });
+    return true;
+  }
+
+  function duplicateCards(ids: readonly string[]) {
+    if (!canClone || !ids.length) return;
+    const items = ids.flatMap(id => {
+      const card = cards.get(id);
+      if (!card) return [];
+      return [
+        {
+          id,
+          newId: nextId(),
+          x: clampCameraCoordinate(card.x + DUPLICATE_OFFSET_WORLD),
+          y: clampCameraCoordinate(card.y + DUPLICATE_OFFSET_WORLD),
+        },
+      ];
+    });
+    if (!items.length) return;
+    if (items.length === 1) {
+      const only = items[0]!;
+      commit({ type: "clone", id: only.id, newId: only.newId, x: only.x, y: only.y });
+    } else {
+      commit({ type: "clone-cards", items });
+    }
+    focus(null);
+    store.setSelectedCards(items.map(item => item.newId));
+  }
+
+  function addGroupDragOrigin(groupId: string, groupOrigins: Map<string, Rect>, cardOrigins: Map<string, Point>) {
+    if (groupOrigins.has(groupId)) return;
+    const group = store.getGroup(groupId);
+    if (!group) return;
+    groupOrigins.set(groupId, { x: group.x, y: group.y, width: group.width, height: group.height });
+    const addCards = (ids: readonly string[]) => {
+      for (const id of ids) {
+        if (cardOrigins.has(id)) continue;
+        const card = store.getCard(id);
+        if (card) cardOrigins.set(id, { x: card.x, y: card.y });
+      }
+    };
+    addCards(group.nodeIds);
+    for (const child of store.getNestedGroups(groupId)) {
+      if (!groupOrigins.has(child.id)) {
+        groupOrigins.set(child.id, { x: child.x, y: child.y, width: child.width, height: child.height });
+      }
+      addCards(child.nodeIds);
+    }
+  }
+
+  function cardPressDragSets(cardId: string, altKey: boolean) {
+    const snap = store.getChromeSnapshot();
+    const inSelection = snap.selectedCardIds.has(cardId);
+    const dragIds = inSelection ? [...snap.selectedCardIds] : [cardId];
+    const origins = new Map<string, Point>();
+    for (const id of dragIds) {
+      const c = store.getCard(id);
+      if (c) origins.set(id, { x: c.x, y: c.y });
+    }
+    const coDragOrigins = new Map(origins);
+    const groupOrigins = new Map<string, Rect>();
+    if (!altKey && inSelection && snap.selectedGroupIds.size > 0) {
+      for (const groupId of snap.selectedGroupIds) {
+        addGroupDragOrigin(groupId, groupOrigins, coDragOrigins);
+      }
+    }
+    return { origins, coDragOrigins, groupOrigins };
+  }
+
+  function captureGroupDrag(groupId: string) {
+    const group = store.getGroup(groupId);
+    if (!group) return null;
+    const memberOrigins = new Map<string, Point>();
+    const addMembers = (ids: readonly string[]) => {
+      for (const id of ids) {
+        if (memberOrigins.has(id)) continue;
+        const card = store.getCard(id);
+        if (card) memberOrigins.set(id, { x: card.x, y: card.y });
+      }
+    };
+    addMembers(group.nodeIds);
+    const nestedGroupOrigins = new Map<string, Rect>();
+    for (const child of store.getNestedGroups(groupId)) {
+      nestedGroupOrigins.set(child.id, { x: child.x, y: child.y, width: child.width, height: child.height });
+      addMembers(child.nodeIds);
+    }
     return {
-      id: g.card.id, clone: g.clone, guides,
-      x: clampCameraCoordinate(g.card.x + dx),
-      y: clampCameraCoordinate(g.card.y + dy),
+      originFrame: { x: group.x, y: group.y, width: group.width, height: group.height },
+      memberOrigins,
+      nestedGroupOrigins,
     };
   }
 
-  function updateDrag(g: Extract<Gesture, { kind: "link" | "card" }>, screen: Point) {
-    if (g.kind === "link") setPreview(linkPreview(store, g.from, screen, g.currentCamera));
-    else setMoving(position(g, screen));
+  function applyCardDrag(g: Extract<Gesture, { kind: "card" }>, screen: Point) {
+    const moveOrigins = g.clone ? g.origins : g.coDragOrigins;
+    const moveGroups = g.clone ? new Map<string, Rect>() : g.groupOrigins;
+    const { dx, dy, guides } = resolver.resolveCardDragDelta(
+      {
+        startWorld: g.startWorld,
+        origins: moveOrigins,
+        groupOrigins: moveGroups,
+        altClone: g.clone,
+      },
+      { screen, ...g.modifiers },
+      g.currentCamera,
+      canSnap,
+    );
+
+    if (g.clone) {
+      const ghosts: { source: Card; x: number; y: number }[] = [];
+      for (const [id, origin] of g.origins) {
+        const source = cards.get(id);
+        if (!source) continue;
+        ghosts.push({
+          source,
+          x: clampCameraCoordinate(origin.x + dx),
+          y: clampCameraCoordinate(origin.y + dy),
+        });
+      }
+      setLiveTransform({ cloneGhosts: ghosts });
+      store.setOverlay({ gesturing: true, alignmentGuides: guides });
+      return { dx, dy, cardPositions: new Map<string, Point>(), groupFrames: new Map<string, Rect>() };
+    }
+
+    const cardPositions = new Map<string, Point>();
+    const cardRects = new Map<string, Rect>();
+    for (const [id, origin] of moveOrigins) {
+      const c = cards.get(id);
+      if (!c) continue;
+      const x = clampCameraCoordinate(origin.x + dx);
+      const y = clampCameraCoordinate(origin.y + dy);
+      cardPositions.set(id, { x, y });
+      cardRects.set(id, { x, y, width: c.width, height: c.height });
+    }
+    const groupFrames = new Map<string, Rect>();
+    for (const [id, frame] of moveGroups) {
+      groupFrames.set(id, {
+        ...frame,
+        x: clampCameraCoordinate(frame.x + dx),
+        y: clampCameraCoordinate(frame.y + dy),
+      });
+    }
+    store.translateSelection(cardPositions, groupFrames);
+    store.setOverlay({ gesturing: true, alignmentGuides: guides });
+    setLiveTransform({ cardRects });
+    return { dx, dy, cardPositions, groupFrames };
   }
 
-  function autoPan(g: Extract<Gesture, { kind: "link" | "card" }>, screen: Point) {
-    if (features?.autoPan === false) return;
+  function applyGroupDrag(g: Extract<Gesture, { kind: "group" }>, screen: Point) {
+    if (g.selectionGroups && g.selectionGroups.size > 0) {
+      const selCards = g.selectionCards ?? new Map<string, Point>();
+      const { dx, dy, guides } = resolver.resolveCardDragDelta(
+        {
+          startWorld: g.startWorld,
+          origins: selCards,
+          groupOrigins: g.selectionGroups,
+          altClone: false,
+        },
+        { screen, ...g.modifiers },
+        g.currentCamera,
+        canSnap,
+      );
+      const cardPositions = new Map<string, Point>();
+      const cardRects = new Map<string, Rect>();
+      for (const [id, origin] of selCards) {
+        const c = cards.get(id);
+        if (!c) continue;
+        const x = clampCameraCoordinate(origin.x + dx);
+        const y = clampCameraCoordinate(origin.y + dy);
+        cardPositions.set(id, { x, y });
+        cardRects.set(id, { x, y, width: c.width, height: c.height });
+      }
+      const groupFrames = new Map<string, Rect>();
+      for (const [id, frame] of g.selectionGroups) {
+        groupFrames.set(id, {
+          ...frame,
+          x: clampCameraCoordinate(frame.x + dx),
+          y: clampCameraCoordinate(frame.y + dy),
+        });
+      }
+      store.translateSelection(cardPositions, groupFrames);
+      store.setOverlay({ gesturing: true, alignmentGuides: guides });
+      setLiveTransform({ cardRects });
+      return { cardPositions, groupFrames };
+    }
+
+    const { dx, dy, guides } = canSnap
+      ? resolver.resolveGroupDragDelta(
+          {
+            startWorld: g.startWorld,
+            originFrame: g.originFrame,
+            groupId: g.groupId,
+            memberOrigins: g.memberOrigins,
+            nestedGroupOrigins: g.nestedGroupOrigins,
+          },
+          { screen, ...g.modifiers },
+          g.currentCamera,
+        )
+      : (() => {
+          const w = screenToWorld(g.currentCamera, screen);
+          return { dx: w.x - g.startWorld.x, dy: w.y - g.startWorld.y, guides: null };
+        })();
+
+    const frame: Rect = {
+      ...g.originFrame,
+      x: clampCameraCoordinate(g.originFrame.x + dx),
+      y: clampCameraCoordinate(g.originFrame.y + dy),
+    };
+    const cardPositions = new Map<string, Point>();
+    const cardRects = new Map<string, Rect>();
+    for (const [id, origin] of g.memberOrigins) {
+      const c = cards.get(id);
+      if (!c) continue;
+      const x = clampCameraCoordinate(origin.x + dx);
+      const y = clampCameraCoordinate(origin.y + dy);
+      cardPositions.set(id, { x, y });
+      cardRects.set(id, { x, y, width: c.width, height: c.height });
+    }
+    const nestedFrames = new Map<string, Rect>();
+    for (const [id, rect] of g.nestedGroupOrigins) {
+      nestedFrames.set(id, {
+        ...rect,
+        x: clampCameraCoordinate(rect.x + dx),
+        y: clampCameraCoordinate(rect.y + dy),
+      });
+    }
+    store.translateGroup(g.groupId, frame, cardPositions, nestedFrames);
+    store.setOverlay({ gesturing: true, alignmentGuides: guides });
+    setLiveTransform({ cardRects });
+    const groupFrames = new Map<string, Rect>([[g.groupId, frame], ...nestedFrames]);
+    return { cardPositions, groupFrames };
+  }
+
+  function applyResizeCard(g: Extract<Gesture, { kind: "resize-card" }>, screen: Point): Rect {
+    const world = screenToWorld(g.currentCamera, screen);
+    const next = resizeCardRect(
+      g.originRect,
+      g.handle,
+      world.x - g.startWorld.x,
+      world.y - g.startWorld.y,
+      g.minWidth,
+      g.minHeight,
+      g.keepAspectRatio,
+    );
+    store.setCardRect(g.cardId, next);
+    store.setOverlay({ gesturing: true });
+    setLiveTransform({ cardRects: new Map([[g.cardId, next]]) });
+    return next;
+  }
+
+  function applyResizeGroup(g: Extract<Gesture, { kind: "resize-group" }>, screen: Point): Rect {
+    const world = screenToWorld(g.currentCamera, screen);
+    const next = resizeGroupFrame(
+      g.originFrame,
+      g.handle,
+      world.x - g.startWorld.x,
+      world.y - g.startWorld.y,
+    );
+    store.setGroupFrame(g.groupId, next);
+    store.setOverlay({ gesturing: true });
+    return next;
+  }
+
+  function applyMarquee(g: Extract<Gesture, { kind: "marquee" }>, screen: Point) {
+    const startScreen = worldToScreen(g.currentCamera, g.startWorld);
+    const rectScreen = normalizeRect(startScreen, screen);
+    const worldRect = normalizeRect(g.startWorld, screenToWorld(g.currentCamera, screen));
+    const hitCards = store.queryCardsInWorldRect(worldRect);
+    const hitGroups = canGroups ? store.queryGroupsInWorldRect(worldRect) : [];
+    store.setMarqueeSelection(
+      hitCards.map(c => c.id),
+      hitGroups.map(group => group.id),
+    );
+    store.setOverlay({ gesturing: true, marqueeScreen: rectScreen });
+  }
+
+  function updateDrag(
+    g: Extract<Gesture, { kind: "link" | "card" | "group" | "marquee" }>,
+    screen: Point,
+  ) {
+    if (g.kind === "link") {
+      const nextPreview = linkPreview(store, g.from, screen, g.currentCamera, {
+        allowGroups: canGroups,
+        reconnectEdgeId: g.reconnectEdgeId,
+        movingEnd: g.movingEnd,
+      });
+      store.setOverlay({ gesturing: true, linkPreview: nextPreview });
+    } else if (g.kind === "card") {
+      applyCardDrag(g, screen);
+    } else if (g.kind === "group") {
+      applyGroupDrag(g, screen);
+    } else if (g.kind === "marquee") {
+      applyMarquee(g, screen);
+    }
+  }
+
+  function autoPan(
+    g: Extract<Gesture, { kind: "link" | "card" | "group" | "marquee" }>,
+    screen: Point,
+  ) {
+    if (!canAutoPan) return;
     g.arm = updateAutoPanArmState(g.arm ?? createAutoPanArmState(g.start, bounds), screen, bounds);
     if (panFrame.current !== null) return;
     let previous = performance.now();
@@ -262,36 +1080,388 @@ export function BoardViewer({
     panFrame.current = requestAnimationFrame(step);
   }
 
+  function updateHoverAt(screen: Point) {
+    if (isPlacingText) {
+      store.setHover(null, null, null);
+      setCursor("crosshair");
+      return;
+    }
+    if (!editable) {
+      store.setHover(null, null, null);
+      setCursor("grab");
+      return;
+    }
+    const hover = resolvePointerHover(store, screen, cameraRef.current, {
+      spaceHeld: spaceHeldRef.current,
+      allowLinkHover: canConnect,
+      allowResize: canResize,
+      allowGroupHover: canGroups,
+      allowEdgeSelect: canEditEdges,
+      allowMove: canMove,
+    });
+    store.setHover(hover.cardId, hover.groupId, hover.linkHover);
+    setCursor(hover.cursor);
+  }
+
   function modifiersChanged(e: KeyboardEvent) {
     const g = gesture.current;
-    if (g?.kind !== "card" || !g.dragged || !canMove) return;
+    if (!g || (g.kind !== "card" && g.kind !== "group") || !g.dragged || !canMove) return;
     const point = pointers.current.get(g.id);
     if (!point || !["Shift", "Control", "Meta"].includes(e.key)) return;
     g.modifiers = modifiers(e);
     updateDrag(g, point);
   }
 
-  function move(e: PointerEvent) {
-    const g = gesture.current;
-    if (!g || !pointers.current.has(e.pointerId)) return;
+  function down(e: PointerEvent<HTMLDivElement>) {
+    if (reader || (e.button !== 0 && e.button !== 1)) return;
+    const target = e.target as HTMLElement;
+    if (target.closest(".q-connect-tool, [data-board-layer='chrome'], [data-board-context-menu]")) return;
+    if (target.closest("[data-card-editor]")) return;
+
+    if (contextMenu) setContextMenu(null);
+    if (pointers.current.size >= 2) return;
+
+    const start = local(e);
+    const id = e.pointerId;
+    const startWorld = screenToWorld(camera, start);
+
+    // Placement mode for creating a Text card on click.
+    if (isPlacingText && e.button === 0) {
+      e.preventDefault();
+      createTextCardAt(startWorld, "center");
+      return;
+    }
+
+    const common: GestureCommon = {
+      camera,
+      currentCamera: camera,
+      scene,
+      dragged: false,
+      modifiers: modifiers(e),
+    };
+
+    // Pinch starts as soon as a second pointer touches the board.
+    if (pointers.current.size === 1) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(id);
+      pointers.current.set(id, start);
+      stopAutoPan();
+      const first = pointers.current.values().next().value!;
+      setLiveTransform(null);
+      setArmed(null);
+      store.setOverlay({ gesturing: true, linkPreview: null, alignmentGuides: null, marqueeScreen: null });
+      gesture.current = {
+        ...common,
+        kind: "pinch",
+        start: midpoint(first, start),
+        distance: Math.max(1, distance(first, start)),
+      };
+      return;
+    }
+
+    // Middle-mouse or Space+Left pan takes precedence over everything else.
+    if (e.button === 1 || (e.button === 0 && spaceHeldRef.current)) {
+      e.preventDefault();
+      e.currentTarget.focus({ preventScroll: true });
+      e.currentTarget.setPointerCapture(id);
+      pointers.current.set(id, start);
+      store.setOverlay({ gesturing: true });
+      setCursor("grabbing");
+      gesture.current = { ...common, kind: "pan", id, start };
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    // Browse-only mode: preserve simple click-to-read and drag-to-pan.
+    if (!editable) {
+      if (target.closest(".q-active .q-frame")) return;
+      e.preventDefault();
+      e.currentTarget.focus({ preventScroll: true });
+      e.currentTarget.setPointerCapture(id);
+      pointers.current.set(id, start);
+      const item = target.closest<HTMLElement>("[data-quipu-card]");
+      const card = cards.get(item?.dataset.quipuCard ?? "");
+      gesture.current = card
+        ? {
+            ...common,
+            kind: "card",
+            id,
+            start,
+            startWorld,
+            card,
+            clone: false,
+            shiftKey: false,
+            origins: new Map([[card.id, { x: card.x, y: card.y }]]),
+            coDragOrigins: new Map([[card.id, { x: card.x, y: card.y }]]),
+            groupOrigins: new Map(),
+          }
+        : { ...common, kind: "pan", id, start };
+      return;
+    }
+
+    const hit = store.hitTestPoint(start, camera);
+
+    // If pointer hits inside an active card's readable body (not a link dot, resize handle, or drag grip),
+    // let text selection / link clicks / scrolling work natively (double-click is handled in onDoubleClick).
+    if (
+      hit.kind === "card"
+      && active === hit.cardId
+      && target.closest(".q-active .q-frame")
+      && !e.shiftKey
+      && !armed
+      && !pair
+    ) {
+      return;
+    }
+
+    // Dismiss any active inline card editor when clicking outside it.
+    if (editingCardId) {
+      (document.activeElement as HTMLElement | null)?.blur?.();
+    }
+
+    e.preventDefault();
+    e.currentTarget.focus({ preventScroll: true });
+    e.currentTarget.setPointerCapture(id);
+    pointers.current.set(id, start);
+
+    // Armed click-to-connect: clicking a card or link dot completes the connection.
+    if (armed && canConnect) {
+      if (hit.kind === "link-dot" || hit.kind === "card" || (hit.kind === "group-title" && canGroups)) {
+        gesture.current = { ...common, kind: "link", id, start, from: armed };
+        const preview = linkPreview(store, armed, start, camera, { allowGroups: canGroups });
+        store.setOverlay({ gesturing: true, linkPreview: preview });
+        setCursor("crosshair");
+        return;
+      }
+      setArmed(null);
+    }
+
+    switch (hit.kind) {
+      case "edge-reconnect": {
+        if (!canConnect || !canEditEdges) break;
+        const preview = linkPreview(store, hit.fixed, start, camera, {
+          allowGroups: canGroups,
+          reconnectEdgeId: hit.edgeId,
+          movingEnd: hit.end,
+        });
+        if (!preview) break;
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        gesture.current = {
+          ...common,
+          kind: "link",
+          id,
+          start,
+          from: hit.fixed,
+          reconnectEdgeId: hit.edgeId,
+          movingEnd: hit.end,
+        };
+        store.setOverlay({ gesturing: true, linkPreview: preview });
+        setCursor("crosshair");
+        return;
+      }
+
+      case "link-dot": {
+        if (!canConnect || (!canGroups && hit.isGroup)) break;
+        const from: LinkStart = { nodeId: hit.nodeId, side: hit.side };
+        const preview = linkPreview(store, from, start, camera, { allowGroups: canGroups });
+        if (!preview) break;
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        gesture.current = { ...common, kind: "link", id, start, from };
+        store.setOverlay({ gesturing: true, linkPreview: preview });
+        setCursor("crosshair");
+        return;
+      }
+
+      case "card-resize": {
+        if (!canResize) break;
+        const card = store.getCard(hit.cardId);
+        if (!card) break;
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        gesture.current = {
+          ...common,
+          kind: "resize-card",
+          id,
+          start,
+          startWorld,
+          cardId: card.id,
+          handle: hit.handle,
+          originRect: { x: card.x, y: card.y, width: card.width, height: card.height },
+          minWidth: card.minWidth,
+          minHeight: card.minHeight,
+          keepAspectRatio: Boolean(card.keepAspectRatio),
+        };
+        store.setOverlay({ gesturing: true });
+        setCursor(cursorForResizeHandle(hit.handle));
+        return;
+      }
+
+      case "group-resize": {
+        if (!canResize || !canGroups) break;
+        const group = store.getGroup(hit.groupId);
+        if (!group) break;
+        focus(null);
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        store.setSelectedGroup(group.id);
+        gesture.current = {
+          ...common,
+          kind: "resize-group",
+          id,
+          start,
+          startWorld,
+          groupId: group.id,
+          handle: hit.handle,
+          originFrame: { x: group.x, y: group.y, width: group.width, height: group.height },
+        };
+        store.setOverlay({ gesturing: true });
+        setCursor(cursorForResizeHandle(hit.handle));
+        return;
+      }
+
+      case "edge": {
+        if (!canEditEdges) break;
+        focus(null);
+        setEditingGroupId(null);
+        setEditingEdgeId(null);
+        store.setSelectedEdges([hit.edgeId]);
+        pointers.current.delete(id);
+        if (e.currentTarget.hasPointerCapture(id)) e.currentTarget.releasePointerCapture(id);
+        return;
+      }
+
+      case "group-title": {
+        if (!canGroups) break;
+        const group = store.getGroup(hit.groupId);
+        if (!group) break;
+        focus(null);
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        const snap = store.getChromeSnapshot();
+        const dragMulti =
+          snap.selectedGroupIds.has(group.id)
+          && (snap.selectedGroupIds.size > 1 || snap.selectedCardIds.size > 0);
+        if (!dragMulti) store.setSelectedGroup(group.id);
+        const captured = captureGroupDrag(group.id);
+        if (!captured || !canMove) {
+          pointers.current.delete(id);
+          if (e.currentTarget.hasPointerCapture(id)) e.currentTarget.releasePointerCapture(id);
+          return;
+        }
+        let selectionCards: Map<string, Point> | undefined;
+        let selectionGroups: Map<string, Rect> | undefined;
+        if (dragMulti) {
+          selectionCards = new Map<string, Point>();
+          selectionGroups = new Map<string, Rect>();
+          for (const cid of snap.selectedCardIds) {
+            const c = store.getCard(cid);
+            if (c) selectionCards.set(cid, { x: c.x, y: c.y });
+          }
+          for (const gid of snap.selectedGroupIds) {
+            addGroupDragOrigin(gid, selectionGroups, selectionCards);
+          }
+        }
+        gesture.current = {
+          ...common,
+          kind: "group",
+          id,
+          start,
+          startWorld,
+          groupId: group.id,
+          ...captured,
+          selectionCards,
+          selectionGroups,
+        };
+        setCursor("grabbing");
+        return;
+      }
+
+      case "card": {
+        const card = cards.get(hit.cardId);
+        if (!card) break;
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        const clone = e.altKey && canClone;
+        const drag = cardPressDragSets(card.id, clone);
+        gesture.current = {
+          ...common,
+          kind: "card",
+          id,
+          start,
+          startWorld,
+          card,
+          clone,
+          shiftKey: e.shiftKey,
+          ...drag,
+        };
+        setCursor(canMove ? "grabbing" : "pointer");
+        return;
+      }
+
+      case "canvas": {
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        focus(null);
+        store.clearSelection();
+        if (e.pointerType === "touch" || !canMarquee) {
+          gesture.current = { ...common, kind: "pan", id, start };
+          setCursor("grabbing");
+        } else {
+          gesture.current = { ...common, kind: "marquee", id, start, startWorld };
+        }
+        return;
+      }
+    }
+
+    // Fallback: pan
+    gesture.current = { ...common, kind: "pan", id, start };
+  }
+
+  function move(e: PointerEvent<HTMLDivElement>) {
     const end = local(e);
+    const g = gesture.current;
+    if (!g) {
+      if (e.pointerType !== "touch") updateHoverAt(end);
+      return;
+    }
+    if (!pointers.current.has(e.pointerId)) return;
     pointers.current.set(e.pointerId, end);
+
     if (g.kind === "pinch") {
       const [a, b] = pointers.current.values();
       if (!a || !b) return;
       const center = midpoint(a, b);
-      const next = zoomAtScreenPoint(g.camera, g.start, g.camera.zoom * distance(a, b) / g.distance);
+      const next = zoomAtScreenPoint(g.camera, g.start, (g.camera.zoom * distance(a, b)) / g.distance);
       setView(panByScreenDelta(next, center.x - g.start.x, center.y - g.start.y));
       return;
     }
+
     if (g.id !== e.pointerId) return;
+
+    if (g.kind === "resize-card") {
+      g.dragged = true;
+      applyResizeCard(g, end);
+      return;
+    }
+    if (g.kind === "resize-group") {
+      g.dragged = true;
+      applyResizeGroup(g, end);
+      return;
+    }
+
+    const threshold = g.kind === "marquee" ? 2 : DRAG_THRESHOLD_PX;
     if (!g.dragged) {
-      if (distance(g.start, end) <= DRAG_THRESHOLD_PX) return;
-      if (g.kind === "card" && e.altKey && features?.clone !== false) g.clone = true;
+      if (distance(g.start, end) <= threshold) return;
+      if (g.kind === "card" && e.altKey && canClone) g.clone = true;
       g.dragged = true;
     }
+
     g.modifiers = modifiers(e);
-    if (g.kind === "link" || (g.kind === "card" && canMove)) {
+
+    if (g.kind === "link" || g.kind === "marquee" || g.kind === "group" || (g.kind === "card" && canMove)) {
       setView(g.currentCamera);
       updateDrag(g, end);
       autoPan(g, end);
@@ -300,18 +1470,131 @@ export function BoardViewer({
     }
   }
 
-  function up(e: PointerEvent) {
+  function up(e: PointerEvent<HTMLDivElement>) {
     const g = gesture.current;
     if (!g || !pointers.current.has(e.pointerId)) return;
-    cancel();
-    if (g.kind === "pinch" || g.scene !== scene || e.pointerId !== g.id) return;
     const end = local(e);
-    const dragged = g.dragged || distance(g.start, end) > DRAG_THRESHOLD_PX;
+    const dragged = g.dragged || distance(g.start, end) > (g.kind === "marquee" ? 2 : DRAG_THRESHOLD_PX);
+
+    // Clear pointer/gesture bookkeeping without wiping optimistic store yet if we're committing.
+    stopAutoPan();
+    const el = surface.current;
+    for (const pid of pointers.current.keys()) {
+      if (el?.hasPointerCapture(pid)) el.releasePointerCapture(pid);
+    }
+    pointers.current.clear();
+    gesture.current = null;
+
+    if (g.kind === "pinch" || g.scene !== scene || e.pointerId !== g.id) {
+      setLiveTransform(null);
+      store.setOverlay({ gesturing: false, linkPreview: null, alignmentGuides: null, marqueeScreen: null });
+      return;
+    }
+
     if (g.kind === "link" && canConnect) {
-      const to = linkPreview(store, g.from, end, g.currentCamera)?.target;
-      if (!dragged && !armed) setArmed(g.from);
-      else if (to) commit({ type: "connect", edge: connection(g.from, to) });
-    } else if (g.kind === "card") {
+      const preview = linkPreview(store, g.from, end, g.currentCamera, {
+        allowGroups: canGroups,
+        reconnectEdgeId: g.reconnectEdgeId,
+        movingEnd: g.movingEnd,
+      });
+      const to = preview?.target;
+      store.setOverlay({ gesturing: false, linkPreview: null, alignmentGuides: null, marqueeScreen: null });
+      if (g.reconnectEdgeId) {
+        setArmed(null);
+        if (to) {
+          const source = g.movingEnd === "source" ? to : g.from;
+          const target = g.movingEnd === "source" ? g.from : to;
+          store.reconnectEdge(g.reconnectEdgeId, source, target);
+          commit({
+            type: "reconnect-edge",
+            id: g.reconnectEdgeId,
+            source: source.nodeId,
+            sourceSide: source.side,
+            target: target.nodeId,
+            targetSide: target.side,
+          });
+        }
+      } else if (!dragged && !armed) {
+        setArmed(g.from);
+      } else {
+        setArmed(null);
+        if (to) {
+          const edge: Edge = {
+            id: nextId(),
+            source: g.from.nodeId,
+            sourceSide: g.from.side,
+            target: to.nodeId,
+            targetSide: to.side,
+            arrow: "target",
+          };
+          commit({ type: "connect", edge });
+        }
+      }
+      updateHoverAt(end);
+      return;
+    }
+
+    if (g.kind === "resize-card") {
+      setLiveTransform(null);
+      store.setOverlay({ gesturing: false });
+      const next = applyResizeCard(g, end);
+      setLiveTransform(null);
+      commit({
+        type: "resize-card",
+        id: g.cardId,
+        x: next.x,
+        y: next.y,
+        width: next.width,
+        height: next.height,
+      });
+      updateHoverAt(end);
+      return;
+    }
+
+    if (g.kind === "resize-group") {
+      store.setOverlay({ gesturing: false });
+      const next = applyResizeGroup(g, end);
+      commit({
+        type: "resize-group",
+        id: g.groupId,
+        x: next.x,
+        y: next.y,
+        width: next.width,
+        height: next.height,
+      });
+      updateHoverAt(end);
+      return;
+    }
+
+    if (g.kind === "group") {
+      setLiveTransform(null);
+      store.setOverlay({ gesturing: false, alignmentGuides: null });
+      if (dragged && canMove) {
+        g.modifiers = modifiers(e);
+        setView(g.currentCamera);
+        const { cardPositions, groupFrames } = applyGroupDrag(g, end);
+        setLiveTransform(null);
+        store.setOverlay({ gesturing: false, alignmentGuides: null });
+        commit({
+          type: "move-selection",
+          cards: [...cardPositions.entries()].map(([id, pos]) => ({ id, x: pos.x, y: pos.y })),
+          groups: [...groupFrames.entries()].map(([id, frame]) => ({ id, ...frame })),
+          settleGroups: true,
+        });
+      }
+      updateHoverAt(end);
+      return;
+    }
+
+    if (g.kind === "marquee") {
+      store.setOverlay({ gesturing: false, marqueeScreen: null });
+      updateHoverAt(end);
+      return;
+    }
+
+    if (g.kind === "card") {
+      setLiveTransform(null);
+      store.setOverlay({ gesturing: false, alignmentGuides: null });
       if (!dragged && pair && canConnect) {
         const source = pair.source && cards.get(pair.source);
         if (!source || source === g.card) {
@@ -320,100 +1603,777 @@ export function BoardViewer({
         }
         const dx = g.card.x + g.card.width / 2 - source.x - source.width / 2;
         const dy = g.card.y + g.card.height / 2 - source.y - source.height / 2;
-        const side = Math.abs(dx) > Math.abs(dy)
-          ? (dx > 0 ? "right" : "left") : (dy > 0 ? "bottom" : "top");
-        commit({ type: "connect", edge: connection({ nodeId: source.id, side },
-          { nodeId: g.card.id, side: oppositeLinkSide(side) }) });
-      } else if (!dragged) focus(g.card.id);
-      else if (canMove) {
+        const side: Side =
+          Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "bottom" : "top";
+        commit({
+          type: "connect",
+          edge: {
+            id: nextId(),
+            source: source.id,
+            sourceSide: side,
+            target: g.card.id,
+            targetSide: oppositeLinkSide(side),
+            arrow: "target",
+          },
+        });
+        setPair(null);
+      } else if (!dragged) {
+        if (editable && g.shiftKey) {
+          const next = new Set(store.getChromeSnapshot().selectedCardIds);
+          if (next.has(g.card.id)) next.delete(g.card.id);
+          else next.add(g.card.id);
+          focus(null);
+          store.setSelectedCards(next);
+        } else {
+          store.setSelectedCards([g.card.id]);
+          focus(g.card.id);
+        }
+      } else if (canMove) {
         g.modifiers = modifiers(e);
         setView(g.currentCamera);
-        const { id, x, y } = position(g, end);
-        commit(g.clone ? { type: "clone", id, x, y, newId: nextId() } : { type: "move", id, x, y });
+        const { dx, dy, cardPositions, groupFrames } = applyCardDrag(g, end);
+        setLiveTransform(null);
+        store.setOverlay({ gesturing: false, alignmentGuides: null });
+        if (g.clone) {
+          if (g.origins.size === 1) {
+            const first = g.origins.entries().next().value;
+            if (first) {
+              const [sourceId, origin] = first;
+              commit({
+                type: "clone",
+                id: sourceId,
+                newId: nextId(),
+                x: clampCameraCoordinate(origin.x + dx),
+                y: clampCameraCoordinate(origin.y + dy),
+              });
+            }
+          } else {
+            const items = [...g.origins.entries()].map(([sourceId, origin]) => ({
+              id: sourceId,
+              newId: nextId(),
+              x: clampCameraCoordinate(origin.x + dx),
+              y: clampCameraCoordinate(origin.y + dy),
+            }));
+            commit({ type: "clone-cards", items });
+            store.setSelectedCards(items.map(i => i.newId));
+          }
+        } else if (
+          cardPositions.size === 1
+          && groupFrames.size === 0
+          && scene.groups.length === 0
+        ) {
+          const first = cardPositions.entries().next().value;
+          if (first) {
+            const [id, pos] = first;
+            commit({ type: "move", id, x: pos.x, y: pos.y });
+          }
+        } else {
+          commit({
+            type: "move-selection",
+            cards: [...cardPositions.entries()].map(([id, pos]) => ({ id, x: pos.x, y: pos.y })),
+            ...(groupFrames.size > 0
+              ? { groups: [...groupFrames.entries()].map(([id, frame]) => ({ id, ...frame })) }
+              : {}),
+            settleGroups: true,
+          });
+        }
       }
-    } else if (!dragged) focus(null);
+      updateHoverAt(end);
+      return;
+    }
+
+    // Pan
+    store.setOverlay({ gesturing: false });
+    if (!dragged) {
+      focus(null);
+      store.clearSelection();
+    }
+    updateHoverAt(end);
+  }
+
+  function handleContextMenu(e: MouseEvent<HTMLDivElement>) {
+    if (!canContextMenu || reader) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("[data-card-editor], [data-connection-label], [data-group-name]")) return;
+    if (target.closest(".q-active .q-frame")) {
+      const sel = window.getSelection();
+      if (sel && sel.toString().trim().length > 0) return;
+    }
+
+    const screen = local(e);
+    const world = screenToWorld(camera, screen);
+    const hit = store.hitTestPoint(screen, camera);
+
+    if (hit.kind === "edge") {
+      if (!canEditEdges) return;
+      e.preventDefault();
+      setContextMenu(null);
+      setEditingEdgeId(null);
+      setEditingGroupId(null);
+      focus(null);
+      store.setSelectedEdges([hit.edgeId]);
+      return;
+    }
+
+    if (hit.kind === "card") {
+      e.preventDefault();
+      setEditingEdgeId(null);
+      setEditingGroupId(null);
+      const snap = store.getChromeSnapshot();
+      const targetIds =
+        snap.selectedCardIds.has(hit.cardId) && snap.selectedCardIds.size > 1
+          ? [...snap.selectedCardIds]
+          : [hit.cardId];
+      focus(null);
+      if (targetIds.length === 1) store.setSelectedCards(targetIds);
+      const colors = targetIds.map(id => normalizeCardColor(cards.get(id)?.color));
+      const uniformColor: CardColor | "" =
+        colors.length > 0 && colors.every(c => c === colors[0]) ? colors[0]! : "";
+      menuKeyRef.current += 1;
+      setContextMenu({
+        key: menuKeyRef.current,
+        label: targetIds.length > 1 ? "Selected cards menu" : "Card menu",
+        anchor: { x: e.clientX, y: e.clientY, align: "start" },
+        target: {
+          kind: "cards",
+          cardIds: targetIds,
+          uniformColor,
+          canRecolor,
+          canGroup: canGroups && targetIds.length > 1,
+          canDuplicate: canClone,
+          canDelete,
+        },
+      });
+      return;
+    }
+
+    if ((hit.kind === "group-title" || hit.kind === "group-resize") && canGroups) {
+      const group = scene.groups.find(g => g.id === hit.groupId);
+      if (!group) return;
+      e.preventDefault();
+      focus(null);
+      setEditingEdgeId(null);
+      setEditingGroupId(null);
+      store.setSelectedGroup(group.id);
+      menuKeyRef.current += 1;
+      setContextMenu({
+        key: menuKeyRef.current,
+        label: "Group menu",
+        anchor: { x: e.clientX, y: e.clientY, align: "start" },
+        target: {
+          kind: "group",
+          groupId: group.id,
+          color: normalizeCardColor(group.color),
+          canRecolor,
+          canRename: true,
+          canUngroup: true,
+        },
+      });
+      return;
+    }
+
+    if (hit.kind === "canvas" && canCreateText) {
+      e.preventDefault();
+      focus(null);
+      setEditingEdgeId(null);
+      setEditingGroupId(null);
+      store.clearSelection();
+      menuKeyRef.current += 1;
+      setContextMenu({
+        key: menuKeyRef.current,
+        label: "Board menu",
+        anchor: { x: e.clientX, y: e.clientY, align: "start" },
+        target: {
+          kind: "canvas",
+          worldX: world.x,
+          worldY: world.y,
+          canCreateText: true,
+        },
+      });
+    }
   }
 
   function key(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.nativeEvent.isComposing || e.key === "Process") return;
+
     if (e.key === "Escape") {
-      cancel();
-      focus(null);
-      surface.current?.focus({ preventScroll: true });
+      if (contextMenu) {
+        e.preventDefault();
+        setContextMenu(null);
+        return;
+      }
+      if (editingCardId || editingEdgeId || editingGroupId) {
+        e.preventDefault();
+        setEditingCardId(null);
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        surface.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (isPlacingText) {
+        e.preventDefault();
+        onCreationToolChange?.("select");
+        return;
+      }
+      if (gesture.current || armed || pair) {
+        e.preventDefault();
+        cancel();
+        return;
+      }
+      if (active) {
+        e.preventDefault();
+        focus(null);
+        surface.current?.focus({ preventScroll: true });
+        return;
+      }
+      const snap = store.getChromeSnapshot();
+      if (snap.selectedCardIds.size || snap.selectedEdgeIds.size || snap.selectedGroupIds.size) {
+        e.preventDefault();
+        store.clearSelection();
+        surface.current?.focus({ preventScroll: true });
+      }
       return;
     }
+
     modifiersChanged(e);
-    if (reader || gesture.current || e.altKey || e.metaKey || e.ctrlKey) return;
-    const el = e.target as HTMLElement;
-    const id = el.closest<HTMLElement>("[data-quipu-card]")?.dataset.quipuCard;
-    if (!id || el.closest(".q-frame")) return;
+    if (reader || isEditableTarget(e.target)) return;
+
+    // Spacebar hold for canvas panning (skip when focused on a button/port so keyboard Space activation works).
+    const targetEl = e.target as HTMLElement;
+    if (
+      (e.key === " " || e.code === "Space")
+      && !e.metaKey
+      && !e.ctrlKey
+      && !e.altKey
+      && !targetEl.closest("button, [data-port], [role='menu'], [role='menuitem']")
+    ) {
+      e.preventDefault();
+      if (!spaceHeldRef.current) {
+        spaceHeldRef.current = true;
+        store.setHover(null, null, null);
+        setCursor("grab");
+      }
+      return;
+    }
+
+    // Cmd/Ctrl+G to group selected cards.
+    if (
+      canGroups
+      && (e.metaKey || e.ctrlKey)
+      && !e.altKey
+      && !e.shiftKey
+      && e.key.toLowerCase() === "g"
+    ) {
+      const selected = [...store.getChromeSnapshot().selectedCardIds];
+      if (selected.length > 0 && groupCards(selected)) {
+        e.preventDefault();
+      }
+      return;
+    }
+
+    if (gesture.current || e.altKey || e.metaKey || e.ctrlKey) return;
+
+    // Backspace / Delete: delete selected edges and cards; ungroup selected groups (keep member cards).
+    if ((e.key === "Backspace" || e.key === "Delete") && canDelete && !contextMenu) {
+      const snap = store.getChromeSnapshot();
+      const edgeIds = [...snap.selectedEdgeIds];
+      const cardIds = [...snap.selectedCardIds];
+      const groupIds = [...snap.selectedGroupIds];
+      if (edgeIds.length || cardIds.length || groupIds.length) {
+        e.preventDefault();
+        focus(null);
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        store.clearSelection();
+        if (edgeIds.length && !cardIds.length && !groupIds.length) {
+          commit({ type: "delete-edges", ids: edgeIds });
+        } else if (cardIds.length && !edgeIds.length && !groupIds.length) {
+          commit({ type: "delete-cards", ids: cardIds });
+        } else if (groupIds.length && !cardIds.length && !edgeIds.length) {
+          commit({ type: "ungroup", ids: groupIds });
+        } else {
+          commit({ type: "delete-selection", cardIds, edgeIds, groupIds });
+        }
+        return;
+      }
+    }
+
+    // Creation tool hotkeys (V = Select, T = Text).
+    if (!e.shiftKey && onCreationToolChange && !targetEl.closest("button, [data-quipu-card]")) {
+      const lower = e.key.toLowerCase();
+      if (lower === "v") {
+        onCreationToolChange("select");
+        return;
+      }
+      if (lower === "t" && canCreateText) {
+        onCreationToolChange(creationTool === "text" ? "select" : "text");
+        return;
+      }
+    }
+
+    // Keyboard card focus, nudge, and port connection fallback.
+    const id = targetEl.closest<HTMLElement>("[data-quipu-card]")?.dataset.quipuCard;
+    if (!id || targetEl.closest(".q-frame")) return;
     const card = cards.get(id);
     if (!card) return;
-    const side = el.dataset.port as Side | undefined;
+    const side = targetEl.dataset.port as Side | undefined;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       if (canConnect && armed) {
-        commit({ type: "connect", edge: connection(armed, { nodeId: id, side: side ?? "left" }) });
+        commit({
+          type: "connect",
+          edge: {
+            id: nextId(),
+            source: armed.nodeId,
+            sourceSide: armed.side,
+            target: id,
+            targetSide: side ?? "left",
+            arrow: "target",
+          },
+        });
         setArmed(null);
-      } else if (canConnect && side) setArmed({ nodeId: id, side });
-      else focus(id);
+      } else if (canConnect && side) {
+        setArmed({ nodeId: id, side });
+      } else {
+        store.setSelectedCards([id]);
+        focus(id);
+      }
     } else if (canMove && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
       e.preventDefault();
       const d = e.shiftKey ? 10 : 1;
+      const dx = e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0;
+      const dy = e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0;
       setView(camera);
-      commit({ type: "move", id, x: card.x + (e.key === "ArrowLeft" ? -d : e.key === "ArrowRight" ? d : 0),
-        y: card.y + (e.key === "ArrowUp" ? -d : e.key === "ArrowDown" ? d : 0) });
+      const selected = store.getChromeSnapshot().selectedCardIds;
+      if (selected.has(id) && selected.size > 1) {
+        commit({
+          type: "move-selection",
+          cards: [...selected].flatMap(cid => {
+            const c = cards.get(cid);
+            return c ? [{ id: cid, x: c.x + dx, y: c.y + dy }] : [];
+          }),
+          settleGroups: true,
+        });
+      } else {
+        commit({ type: "move", id, x: card.x + dx, y: card.y + dy });
+      }
     }
   }
 
-  const visible = store.queryVisibleCards(camera, size, 96);
-  const ghost = moving?.clone && cards.get(moving.id);
-  if (moving && !moving.clone && !visible.some(c => c.id === moving.id)) {
-    const dragged = store.getCard(moving.id);
-    if (dragged) visible.push(dragged);
+  function keyUp(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === " " || e.code === "Space") {
+      if (spaceHeldRef.current) {
+        spaceHeldRef.current = false;
+        setCursor(isPlacingText ? "crosshair" : "default");
+      }
+    }
+    modifiersChanged(e);
   }
-  const body = (card: Card) => <Body {...{ card, renderCard, theme, resolveImage, onOpenReference }} />;
-  return <div ref={surface} role="region" aria-label={label} tabIndex={0}
-    className={`q-ui q-board ${className}`} data-theme={theme}
-    data-connecting={armed || preview || pair ? "true" : undefined}
-    style={{ "--q-accent": boardThemeTokens(theme).selection } as CSSProperties}
-    onPointerDown={down} onPointerMove={move} onPointerUp={up} onKeyDown={key} onKeyUp={modifiersChanged}
-    onPointerCancel={cancel} onLostPointerCapture={e => { if (pointers.current.has(e.pointerId)) cancel(); }}>
-    <canvas ref={base} aria-hidden="true" />
-    <div className="q-world" inert={!!reader} style={{
-      transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`,
-      "--q-inverse": 1 / camera.zoom,
-    } as CSSProperties}>
-      {visible.map(item => {
-        const card = cards.get(item.id)!;
-        const pos = moving?.id === card.id && !moving.clone ? moving : card;
-        const selected = active === card.id;
-        const name = card.title || card.alt || card.id;
-        return <div key={card.id} data-quipu-card={card.id} tabIndex={0} aria-label={name} role="group"
-          className={`q-node${selected ? " q-active" : ""}${armed?.nodeId === card.id || pair?.source === card.id ? " q-armed" : ""}`}
-          style={{ left: pos.x, top: pos.y, width: card.width, height: card.height }}>
-          <div className="q-content" inert={!selected}>{body(card)}</div>
-          {selected && canMove && <div className="q-grip" title="Drag to move" />}
-          {canConnect && !pair && sides.map(side => <button type="button" key={side}
-            aria-label={`Connect ${name} at ${side}`} data-port={side} className="q-port" />)}
-        </div>;
-      })}
-      {ghost && moving && <div className="q-node q-ghost" inert aria-hidden="true"
-        style={{ left: moving.x, top: moving.y, width: ghost.width, height: ghost.height }}>
-        {body(ghost)}
-      </div>}
+
+  const visibleCards = useMemo(() => {
+    if (!size.width || !size.height) return scene.cards;
+    const marginWorld = 96 / Math.max(camera.zoom, 0.1);
+    const vw = visibleWorldRect(camera, size);
+    const expanded: Rect = {
+      x: vw.x - marginWorld,
+      y: vw.y - marginWorld,
+      width: vw.width + marginWorld * 2,
+      height: vw.height + marginWorld * 2,
+    };
+    return scene.cards.filter(card => {
+      const rect = liveTransform?.cardRects?.get(card.id) ?? card;
+      return rectsIntersect(rect, expanded) || card.id === editingCardId;
+    });
+  }, [camera, editingCardId, liveTransform?.cardRects, scene.cards, size]);
+
+  const tokens = boardThemeTokens(theme);
+  const effectiveCursor = isPlacingText ? "crosshair" : cursor;
+
+  function handleDoubleClick(e: MouseEvent<HTMLDivElement>) {
+    if (!editable || reader || isPlacingText) return;
+    const target = e.target as HTMLElement;
+    if (
+      target.closest(
+        "[data-card-editor], [data-connection-label], [data-group-name], [data-board-layer='chrome'], [data-board-context-menu], .q-connect-tool, a, button",
+      )
+    ) {
+      return;
+    }
+    const screen = local(e);
+    const world = screenToWorld(camera, screen);
+    const hit = store.hitTestPoint(screen, camera);
+
+    if (hit.kind === "edge" && canEditEdges) {
+      e.preventDefault();
+      focus(null);
+      setEditingGroupId(null);
+      store.setSelectedEdges([hit.edgeId]);
+      setEditingEdgeId(hit.edgeId);
+      return;
+    }
+
+    if (hit.kind === "group-title" && canGroups) {
+      e.preventDefault();
+      focus(null);
+      setEditingEdgeId(null);
+      store.setSelectedGroup(hit.groupId);
+      setEditingGroupId(hit.groupId);
+      return;
+    }
+
+    if (hit.kind === "card" && canEditText) {
+      const card = cards.get(hit.cardId);
+      if (card && (card.kind === "text" || card.kind === "note")) {
+        e.preventDefault();
+        setEditingEdgeId(null);
+        setEditingGroupId(null);
+        store.setSelectedCards([card.id]);
+        focus(card.id);
+        setEditingCardId(card.id);
+      }
+      return;
+    }
+
+    if (hit.kind === "canvas" && canCreateText) {
+      e.preventDefault();
+      createTextCardAt(world, "center");
+    }
+  }
+
+  return (
+    <div
+      ref={surface}
+      role="region"
+      aria-label={label}
+      tabIndex={0}
+      className={`q-ui q-board ${className}`}
+      data-theme={theme}
+      data-editable={editable ? "true" : undefined}
+      data-connecting={armed || store.getOverlay().linkPreview || pair ? "true" : undefined}
+      style={
+        {
+          "--q-accent": tokens.selection,
+          cursor: effectiveCursor,
+        } as CSSProperties
+      }
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onDoubleClick={handleDoubleClick}
+      onPointerLeave={() => {
+        if (!gesture.current) {
+          store.setHover(null, null, null);
+        }
+      }}
+      onContextMenu={handleContextMenu}
+      onKeyDown={key}
+      onKeyUp={keyUp}
+      onPointerCancel={cancel}
+      onLostPointerCapture={e => {
+        if (pointers.current.has(e.pointerId)) cancel();
+      }}
+    >
+      <canvas ref={base} data-board-layer="static" aria-hidden="true" />
+      <div
+        className="q-world"
+        inert={Boolean(reader)}
+        style={
+          {
+            transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.zoom})`,
+            "--q-inverse": 1 / camera.zoom,
+          } as CSSProperties
+        }
+      >
+        {visibleCards.map(card => {
+          const live = liveTransform?.cardRects?.get(card.id);
+          const left = live?.x ?? card.x;
+          const topPos = live?.y ?? card.y;
+          const width = live?.width ?? card.width;
+          const height = live?.height ?? card.height;
+          const isActive = active === card.id;
+          const isEditing = editingCardId === card.id;
+          const isSelected = chrome.selectedCardIds.has(card.id);
+          const isArmed = armed?.nodeId === card.id || pair?.source === card.id;
+          const name = card.title || card.alt || card.id;
+          const nodeClass = [
+            "q-node",
+            isSelected ? "q-selected" : "",
+            isActive ? "q-active" : "",
+            isEditing ? "q-editing" : "",
+            isArmed ? "q-armed" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+
+          return (
+            <div
+              key={card.id}
+              data-quipu-card={card.id}
+              data-card-state={isActive ? "active" : isSelected ? "selected" : undefined}
+              tabIndex={0}
+              aria-label={name}
+              role="group"
+              className={nodeClass}
+              style={{ left, top: topPos, width, height }}
+            >
+              <div className="q-content" inert={!isActive && !isEditing}>
+                {isEditing ? (
+                  <CardTextEditor
+                    key={card.id}
+                    card={card}
+                    theme={theme}
+                    onCommit={content => {
+                      setEditingCardId(null);
+                      if (content !== (card.content ?? "")) {
+                        commit({ type: "update-card-content", id: card.id, content });
+                      }
+                      queueMicrotask(() => {
+                        if (!document.activeElement || document.activeElement === document.body) {
+                          surface.current?.focus({ preventScroll: true });
+                        }
+                      });
+                    }}
+                    onCancel={() => {
+                      setEditingCardId(null);
+                      surface.current?.focus({ preventScroll: true });
+                    }}
+                  />
+                ) : (
+                  <Body
+                    card={card}
+                    renderCard={renderCard}
+                    theme={theme}
+                    resolveImage={resolveImage}
+                    onOpenReference={onOpenReference}
+                    editable={canEditText}
+                  />
+                )}
+              </div>
+              {isActive && !isEditing && canMove && <div className="q-grip" title="Drag to move" />}
+              {canConnect && !pair && SIDES.map(side => (
+                <button
+                  type="button"
+                  key={side}
+                  aria-label={`Connect ${name} at ${side}`}
+                  data-port={side}
+                  className="q-port"
+                />
+              ))}
+            </div>
+          );
+        })}
+
+        {liveTransform?.cloneGhosts?.map(ghost => (
+          <div
+            key={`ghost-${ghost.source.id}`}
+            className="q-node q-ghost"
+            inert
+            aria-hidden="true"
+            style={{
+              left: ghost.x,
+              top: ghost.y,
+              width: ghost.source.width,
+              height: ghost.source.height,
+            }}
+          >
+            <Body
+              card={ghost.source}
+              renderCard={renderCard}
+              theme={theme}
+              resolveImage={resolveImage}
+              onOpenReference={onOpenReference}
+              editable={false}
+            />
+          </div>
+        ))}
+      </div>
+
+      <canvas ref={top} data-board-layer="overlay" aria-hidden="true" />
+
+      {/* Layer 4 shared floating chrome */}
+      {editable && !reader && (
+        <div
+          data-board-layer="chrome"
+          className="q-chrome-layer"
+        >
+          {multiSelection && (
+            <MultiSelectionBar
+              ref={selectionBarRef}
+              theme={theme}
+              className="q-chrome-abs"
+              onGroup={() => groupCards([...multiSelection])}
+            />
+          )}
+
+          {edgeForMenu && (
+            <EdgeFloatingToolbar
+              ref={edgeMenuRef}
+              edgeId={edgeForMenu.id}
+              color={edgeForMenu.color}
+              arrow={edgeForMenu.arrow}
+              theme={theme}
+              className="q-chrome-edge-menu"
+              onRecolor={(edgeId, color) => {
+                if (canRecolor) commit({ type: "update-edge", id: edgeId, patch: { color } });
+              }}
+              onEditLabel={edgeId => setEditingEdgeId(edgeId)}
+              onCycleArrow={(edgeId, nextArrow: LinkArrow) =>
+                commit({ type: "update-edge", id: edgeId, patch: { arrow: nextArrow } })
+              }
+              onDelete={edgeId => {
+                if (!canDelete) return;
+                store.setSelectedEdges([]);
+                commit({ type: "delete-edges", ids: [edgeId] });
+              }}
+            />
+          )}
+
+          {edgeForEdit && (
+            <div
+              ref={edgeEditRef}
+              className="q-chrome-edge-edit nodrag nopan nowheel"
+              onPointerDown={event => event.stopPropagation()}
+            >
+              <EdgeLabelEditor
+                key={edgeForEdit.id}
+                initialValue={edgeForEdit.label ?? ""}
+                theme={theme}
+                onCommit={value => {
+                  setEditingEdgeId(null);
+                  if (value !== (edgeForEdit.label ?? "")) {
+                    commit({ type: "update-edge", id: edgeForEdit.id, patch: { label: value } });
+                  }
+                }}
+                onCancel={() => setEditingEdgeId(null)}
+              />
+            </div>
+          )}
+
+          {groupForChrome && (
+            <div
+              ref={groupChromeRef}
+              className="q-chrome-group nodrag nopan nowheel"
+              onPointerDown={event => event.stopPropagation()}
+            >
+              {editingGroupId === groupForChrome.id ? (
+                <GroupRenameEditor
+                  key={groupForChrome.id}
+                  initialName={groupForChrome.name}
+                  theme={theme}
+                  onCommit={name => {
+                    setEditingGroupId(null);
+                    commit({ type: "rename-group", id: groupForChrome.id, name });
+                  }}
+                  onCancel={() => setEditingGroupId(null)}
+                />
+              ) : (
+                <GroupMenuButton
+                  theme={theme}
+                  expanded={
+                    contextMenu?.target.kind === "group"
+                    && contextMenu.target.groupId === groupForChrome.id
+                  }
+                  onOpen={rect => {
+                    store.setSelectedGroup(groupForChrome.id);
+                    if (
+                      contextMenu?.target.kind === "group"
+                      && contextMenu.target.groupId === groupForChrome.id
+                    ) {
+                      setContextMenu(null);
+                      return;
+                    }
+                    menuKeyRef.current += 1;
+                    setContextMenu({
+                      key: menuKeyRef.current,
+                      label: "Group menu",
+                      anchor: {
+                        x: rect.left,
+                        y: rect.bottom,
+                        width: rect.width,
+                        height: rect.height,
+                        align: "end",
+                      },
+                      target: {
+                        kind: "group",
+                        groupId: groupForChrome.id,
+                        color: normalizeCardColor(groupForChrome.color),
+                        canRecolor,
+                        canRename: true,
+                        canUngroup: true,
+                      },
+                    });
+                  }}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {canContextMenu && (
+        <BoardContextMenu
+          session={contextMenu}
+          theme={theme}
+          onClose={() => setContextMenu(null)}
+          onRecolorCards={(ids, color) => commit({ type: "recolor-cards", ids, color })}
+          onGroupCards={ids => {
+            groupCards(ids);
+          }}
+          onDuplicateCards={ids => duplicateCards(ids)}
+          onDeleteCards={ids => {
+            focus(null);
+            store.clearSelection();
+            commit({ type: "delete-cards", ids });
+          }}
+          onRecolorGroup={(groupId, color) => commit({ type: "recolor-group", id: groupId, color })}
+          onRenameGroup={groupId => {
+            store.setSelectedGroup(groupId);
+            setEditingGroupId(groupId);
+          }}
+          onUngroup={groupId => {
+            store.setSelectedGroup(null);
+            commit({ type: "ungroup", ids: [groupId] });
+          }}
+          onCreateTextCard={(worldX, worldY) => createTextCardAt({ x: worldX, y: worldY }, "top-left")}
+        />
+      )}
+
+      {narrow && !reader && canConnect && (
+        <button
+          type="button"
+          className="q-connect-tool"
+          aria-pressed={Boolean(pair)}
+          onClick={() => {
+            cancel();
+            focus(null);
+            setPair(pair ? null : {});
+          }}
+        >
+          {pair ? (pair.source ? "Tap another card · Cancel" : "Tap a card · Cancel") : "Connect cards"}
+        </button>
+      )}
+
+      {reader && (
+        <div className="q-reader">
+          <button
+            type="button"
+            onClick={() => {
+              focus(null);
+              surface.current?.focus();
+            }}
+          >
+            ← Back to board
+          </button>
+          <Body
+            card={reader}
+            renderCard={renderCard}
+            theme={theme}
+            resolveImage={resolveImage}
+            onOpenReference={onOpenReference}
+            editable={false}
+          />
+        </div>
+      )}
     </div>
-    <canvas ref={top} data-board-layer="overlay" aria-hidden="true" />
-    {narrow && !reader && canConnect && <button type="button" className="q-connect-tool"
-      aria-pressed={!!pair} onClick={() => {
-        cancel();
-        focus(null);
-        setPair(pair ? null : {});
-      }}>
-      {pair ? (pair.source ? "Tap another card · Cancel" : "Tap a card · Cancel") : "Connect cards"}
-    </button>}
-    {reader && <div className="q-reader">
-      <button type="button" onClick={() => { focus(null); surface.current?.focus(); }}>← Back to board</button>
-      {body(reader)}
-    </div>}
-  </div>;
+  );
 }

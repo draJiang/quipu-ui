@@ -341,7 +341,7 @@ export class BoardSceneStore {
         const prev = prevIndex === undefined ? undefined : this.edges[prevIndex];
         const next = nextEdgeById.get(id);
         if (!prev || !next) continue;
-        if (prev.arrow !== next.arrow || (prev.label ?? "") !== (next.label ?? "")) {
+        if (prev.arrow !== next.arrow || prev.color !== next.color || (prev.label ?? "") !== (next.label ?? "")) {
           selectedEdgeChromeChanged = true;
           break;
         }
