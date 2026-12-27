@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { applyBoardEdit, computeGroupFrame, nextGroupName } from "@quipu/ui";
+import {
+  GROUP_NESTED_TOP_CLEARANCE,
+  computeNestedGroupFrame,
+  partitionGroupSelection,
+} from "@quipu/ui/engine/board-group-geometry";
 import type { BoardScene, Edge } from "../src/types.ts";
 
 const scene: BoardScene = {
@@ -229,4 +234,143 @@ test("create-card, update-card-content, resize-card, recolor-cards, clone-cards,
   assert.deepEqual(deleted.cards.map(c => c.id), ["c2", "t1"]);
   assert.equal(deleted.groups.length, 0);
   assert.equal(deleted.edges.length, 0);
+});
+
+test("partitionGroupSelection and create-group preserve selected groups as nested children", () => {
+  const base: BoardScene = {
+    cards: [
+      { id: "c1", kind: "note", x: 100, y: 100, width: 120, height: 80, content: "One" },
+      { id: "c2", kind: "note", x: 260, y: 100, width: 120, height: 80, content: "Two" },
+      { id: "ext", kind: "text", x: 520, y: 100, width: 120, height: 80, content: "Outside" },
+    ],
+    groups: [
+      { id: "g1", name: "Inner", x: 80, y: 80, width: 320, height: 120, nodeIds: ["c1", "c2"], color: "blue" },
+    ],
+    edges: [
+      { id: "ge", source: "g1", sourceSide: "right", target: "ext", targetSide: "left", arrow: "target" },
+    ],
+  };
+
+  // 1. Group G + external card (even when G's member cards are also in selectedCardIds)
+  const part1 = partitionGroupSelection(base.groups, ["c1", "c2", "ext"], ["g1"]);
+  assert.deepEqual(part1, {
+    rootGroupIds: ["g1"],
+    protectedGroupIds: ["g1"],
+    protectedCardIds: ["c1", "c2"],
+    directCardIds: ["ext"],
+    topLevelCount: 2,
+  });
+  const outerFrame = computeGroupFrame(
+    base.cards,
+    [...part1.directCardIds, ...part1.protectedCardIds],
+    base.groups,
+    part1.protectedGroupIds,
+  )!;
+  assert.equal(outerFrame.y, 80 - GROUP_NESTED_TOP_CLEARANCE - 20);
+  assert.equal(outerFrame.x, 60);
+  const nested = applyBoardEdit(base, {
+    type: "create-group",
+    group: { id: "outer", name: "Outer", nodeIds: part1.directCardIds, ...outerFrame },
+  });
+  assert.deepEqual(nested.groups.map(g => g.id), ["g1", "outer"]);
+  assert.deepEqual(nested.groups.find(g => g.id === "g1"), base.groups[0]);
+  assert.deepEqual(nested.groups.find(g => g.id === "outer")?.nodeIds, ["ext"]);
+  assert.deepEqual(nested.edges, base.edges);
+
+  // 2. Two groups (non-empty and empty) with no standalone cards
+  const twoGroups: BoardScene = {
+    cards: [
+      { id: "a", kind: "note", x: 20, y: 20, width: 100, height: 80, content: "A" },
+    ],
+    groups: [
+      { id: "g1", name: "G1", x: 0, y: 0, width: 140, height: 120, nodeIds: ["a"] },
+      { id: "g2", name: "G2", x: 240, y: 0, width: 140, height: 120, nodeIds: [] },
+    ],
+    edges: [],
+  };
+  const part2 = partitionGroupSelection(twoGroups.groups, ["a"], ["g1", "g2"]);
+  assert.deepEqual(part2.rootGroupIds, ["g1", "g2"]);
+  assert.deepEqual(part2.directCardIds, []);
+  assert.equal(part2.topLevelCount, 2);
+  const frame2 = computeGroupFrame(twoGroups.cards, part2.protectedCardIds, twoGroups.groups, part2.protectedGroupIds)!;
+  const wrappedTwo = applyBoardEdit(twoGroups, {
+    type: "create-group",
+    group: { id: "wrap", name: "Wrap", nodeIds: part2.directCardIds, ...frame2 },
+  });
+  assert.deepEqual(wrappedTwo.groups.map(g => g.id), ["g1", "g2", "wrap"]);
+  assert.deepEqual(wrappedTwo.groups.find(g => g.id === "wrap")?.nodeIds, []);
+  assert.deepEqual(wrappedTwo.groups.find(g => g.id === "g1")?.nodeIds, ["a"]);
+
+  // 2b. Two empty groups with no standalone cards
+  const twoEmpty: BoardScene = {
+    cards: [],
+    groups: [
+      { id: "e1", name: "E1", x: 0, y: 0, width: 100, height: 100, nodeIds: [] },
+      { id: "e2", name: "E2", x: 200, y: 0, width: 100, height: 100, nodeIds: [] },
+    ],
+    edges: [],
+  };
+  const frameEmpty = computeNestedGroupFrame([], twoEmpty.groups, 20)!;
+  const wrappedEmpty = applyBoardEdit(twoEmpty, {
+    type: "create-group",
+    group: { id: "ewrap", name: "Empty Wrap", nodeIds: [], ...frameEmpty },
+  });
+  assert.deepEqual(wrappedEmpty.groups.map(g => g.id), ["e1", "e2", "ewrap"]);
+
+  // 3. Empty group + 1 standalone card
+  const emptyPlusCard: BoardScene = {
+    cards: [{ id: "solo", kind: "note", x: 300, y: 20, width: 100, height: 80, content: "Solo" }],
+    groups: [{ id: "empty", name: "Empty", x: 0, y: 0, width: 120, height: 100, nodeIds: [] }],
+    edges: [],
+  };
+  const part3 = partitionGroupSelection(emptyPlusCard.groups, ["solo"], ["empty"]);
+  assert.equal(part3.topLevelCount, 2);
+  assert.deepEqual(part3.directCardIds, ["solo"]);
+  const frame3 = computeGroupFrame(emptyPlusCard.cards, part3.directCardIds, emptyPlusCard.groups, part3.protectedGroupIds)!;
+  const wrapped3 = applyBoardEdit(emptyPlusCard, {
+    type: "create-group",
+    group: { id: "w3", name: "W3", nodeIds: part3.directCardIds, ...frame3 },
+  });
+  assert.deepEqual(wrapped3.groups.map(g => g.id), ["empty", "w3"]);
+  assert.deepEqual(wrapped3.groups.find(g => g.id === "w3")?.nodeIds, ["solo"]);
+
+  // 4. Single group containing a nested group + its cards only -> topLevelCount === 1
+  const multiLevel: BoardScene = {
+    cards: [
+      { id: "inCard", kind: "note", x: 100, y: 100, width: 100, height: 80, content: "In" },
+      { id: "midCard", kind: "note", x: 240, y: 100, width: 100, height: 80, content: "Mid" },
+      { id: "outside", kind: "note", x: 520, y: 100, width: 100, height: 80, content: "Out" },
+    ],
+    groups: [
+      { id: "gOuter", name: "Outer", x: 40, y: 40, width: 340, height: 180, nodeIds: ["midCard"] },
+      { id: "gInner", name: "Inner", x: 80, y: 80, width: 140, height: 120, nodeIds: ["inCard"] },
+    ],
+    edges: [],
+  };
+  const part4 = partitionGroupSelection(multiLevel.groups, ["inCard", "midCard"], ["gOuter", "gInner"]);
+  assert.deepEqual(part4.rootGroupIds, ["gOuter"]);
+  assert.deepEqual(part4.directCardIds, []);
+  assert.equal(part4.topLevelCount, 1);
+
+  // 5. Selecting gOuter (containing gInner) + external card preserves both inner groups
+  const part5 = partitionGroupSelection(multiLevel.groups, ["inCard", "midCard", "outside"], ["gOuter"]);
+  assert.deepEqual(part5.rootGroupIds, ["gOuter"]);
+  assert.deepEqual(part5.protectedGroupIds, ["gOuter", "gInner"]);
+  assert.deepEqual(part5.protectedCardIds, ["midCard", "inCard"]);
+  assert.deepEqual(part5.directCardIds, ["outside"]);
+  assert.equal(part5.topLevelCount, 2);
+  const frame5 = computeGroupFrame(
+    multiLevel.cards,
+    [...part5.directCardIds, ...part5.protectedCardIds],
+    multiLevel.groups,
+    part5.protectedGroupIds,
+  )!;
+  const wrapped5 = applyBoardEdit(multiLevel, {
+    type: "create-group",
+    group: { id: "gSuper", name: "Super", nodeIds: part5.directCardIds, ...frame5 },
+  });
+  assert.deepEqual(wrapped5.groups.map(g => g.id), ["gOuter", "gInner", "gSuper"]);
+  assert.deepEqual(wrapped5.groups.find(g => g.id === "gOuter")?.nodeIds, ["midCard"]);
+  assert.deepEqual(wrapped5.groups.find(g => g.id === "gInner")?.nodeIds, ["inCard"]);
+  assert.deepEqual(wrapped5.groups.find(g => g.id === "gSuper")?.nodeIds, ["outside"]);
 });

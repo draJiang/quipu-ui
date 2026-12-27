@@ -1,12 +1,32 @@
 /** Geometric nesting for board groups. No persisted parent pointer: a group is nested when its rectangle sits fully inside another. */
 
 export const GROUP_CONTAIN_EPS = 1;
+/** Extra space above a nested group's top edge so its label sits inside the outer frame. */
+export const GROUP_NESTED_TOP_CLEARANCE = 24;
 
 export interface GroupRect {
   x: number;
   y: number;
   width: number;
   height: number;
+}
+
+export interface GroupSelectionItem extends GroupRect {
+  id: string;
+  nodeIds: readonly string[];
+}
+
+export interface GroupSelectionPartition {
+  /** Selected groups present in `groups` that are not nested inside another selected group. */
+  rootGroupIds: string[];
+  /** Selected groups plus all groups geometrically nested inside them (must remain intact). */
+  protectedGroupIds: string[];
+  /** Unique card IDs owned by any group in `protectedGroupIds`. */
+  protectedCardIds: string[];
+  /** Unique selected card IDs not owned by any group in `protectedGroupIds`. */
+  directCardIds: string[];
+  /** Count of top-level selected objects: `rootGroupIds.length + directCardIds.length`. */
+  topLevelCount: number;
 }
 
 function finiteArea(rect: GroupRect): number {
@@ -99,4 +119,120 @@ export function isGroupAbove(a: GroupRect, aIdx: number, b: GroupRect, bIdx: num
   const areaB = finiteArea(b);
   if (areaA !== areaB) return areaA < areaB;
   return aIdx > bIdx;
+}
+
+/**
+ * Partition selected cards and groups into root groups, protected nested groups/cards,
+ * and standalone cards so wrapping a group in a new outer group never empties it.
+ */
+export function partitionGroupSelection<T extends GroupSelectionItem>(
+  groups: readonly T[],
+  selectedCardIds: Iterable<string>,
+  selectedGroupIds: Iterable<string> = [],
+): GroupSelectionPartition {
+  const indexById = new Map<string, number>();
+  for (let index = 0; index < groups.length; index++) {
+    indexById.set(groups[index]!.id, index);
+  }
+
+  const validSelectedGroupIds: string[] = [];
+  const validSelectedGroupSet = new Set<string>();
+  for (const id of selectedGroupIds) {
+    if (!indexById.has(id) || validSelectedGroupSet.has(id)) continue;
+    validSelectedGroupSet.add(id);
+    validSelectedGroupIds.push(id);
+  }
+
+  const protectedGroupIds: string[] = [];
+  const protectedGroupSet = new Set<string>();
+  const addProtectedGroup = (id: string) => {
+    if (protectedGroupSet.has(id)) return;
+    protectedGroupSet.add(id);
+    protectedGroupIds.push(id);
+  };
+  for (const gid of validSelectedGroupIds) {
+    addProtectedGroup(gid);
+    for (const child of collectNestedGroups(groups, gid)) {
+      addProtectedGroup(child.id);
+    }
+  }
+
+  const rootGroupIds = validSelectedGroupIds.filter(gid => {
+    const gidIdx = indexById.get(gid)!;
+    const candidate = groups[gidIdx]!;
+    return !validSelectedGroupIds.some(otherId => {
+      if (otherId === gid) return false;
+      const otherIdx = indexById.get(otherId)!;
+      return isNestedGroup(groups[otherIdx]!, candidate, otherIdx, gidIdx);
+    });
+  });
+
+  const protectedCardIds: string[] = [];
+  const protectedCardSet = new Set<string>();
+  for (const group of groups) {
+    if (!protectedGroupSet.has(group.id)) continue;
+    for (const cid of group.nodeIds) {
+      if (protectedCardSet.has(cid)) continue;
+      protectedCardSet.add(cid);
+      protectedCardIds.push(cid);
+    }
+  }
+
+  const directCardIds: string[] = [];
+  const directCardSet = new Set<string>();
+  for (const cid of selectedCardIds) {
+    if (protectedCardSet.has(cid) || directCardSet.has(cid)) continue;
+    directCardSet.add(cid);
+    directCardIds.push(cid);
+  }
+
+  return {
+    rootGroupIds,
+    protectedGroupIds,
+    protectedCardIds,
+    directCardIds,
+    topLevelCount: rootGroupIds.length + directCardIds.length,
+  };
+}
+
+/**
+ * Compute the bounding frame wrapping card rects and nested group rects.
+ * Reserves `groupTopClearance` above each nested group so its label sits inside the outer frame.
+ */
+export function computeNestedGroupFrame(
+  cardRects: readonly GroupRect[],
+  groupRects: readonly GroupRect[],
+  pad = 20,
+  groupTopClearance = GROUP_NESTED_TOP_CLEARANCE,
+): GroupRect | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let count = 0;
+
+  for (const box of cardRects) {
+    if (!positiveFrame(box)) continue;
+    count += 1;
+    minX = Math.min(minX, box.x);
+    minY = Math.min(minY, box.y);
+    maxX = Math.max(maxX, box.x + box.width);
+    maxY = Math.max(maxY, box.y + box.height);
+  }
+  for (const group of groupRects) {
+    if (!positiveFrame(group)) continue;
+    count += 1;
+    minX = Math.min(minX, group.x);
+    minY = Math.min(minY, group.y - groupTopClearance);
+    maxX = Math.max(maxX, group.x + group.width);
+    maxY = Math.max(maxY, group.y + group.height);
+  }
+
+  if (!count) return null;
+  return {
+    x: minX - pad,
+    y: minY - pad,
+    width: maxX - minX + pad * 2,
+    height: maxY - minY + pad * 2,
+  };
 }

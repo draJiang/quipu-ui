@@ -33,6 +33,7 @@ import {
   type AutoPanArmState,
 } from "./engine/auto-pan.js";
 import { oppositeLinkSide } from "./engine/bezier.js";
+import { partitionGroupSelection } from "./engine/board-group-geometry.js";
 import {
   applyWheelCamera,
   centerWorldRect,
@@ -663,8 +664,14 @@ export function BoardViewer({
   const edgeForEdit =
     !isPlacingText && editingEdgeId ? scene.edges.find(e => e.id === editingEdgeId) ?? null : null;
 
+  const selectionPartition = useMemo(
+    () => partitionGroupSelection(scene.groups, chrome.selectedCardIds, chrome.selectedGroupIds),
+    [scene.groups, chrome.selectedCardIds, chrome.selectedGroupIds],
+  );
   const multiSelection =
-    !isPlacingText && canGroups && chrome.selectedCardIds.size > 1 ? chrome.selectedCardIds : null;
+    !isPlacingText && canGroups && selectionPartition.topLevelCount > 1
+      ? { cardIds: [...chrome.selectedCardIds], groupIds: [...chrome.selectedGroupIds] }
+      : null;
 
   const groupIdForChrome =
     !isPlacingText && canGroups
@@ -1012,11 +1019,17 @@ export function BoardViewer({
         if (!bar.hidden) {
           let x = Infinity;
           let y = Infinity;
-          for (const id of multiSelection) {
+          for (const id of multiSelection.cardIds) {
             const card = store.getCard(id);
             if (!card) continue;
             x = Math.min(x, card.x);
             y = Math.min(y, card.y);
+          }
+          for (const id of multiSelection.groupIds) {
+            const group = store.getGroup(id);
+            if (!group) continue;
+            x = Math.min(x, group.x);
+            y = Math.min(y, group.y);
           }
           if (Number.isFinite(x) && Number.isFinite(y)) {
             const topLeft = worldToScreen(cam, { x, y });
@@ -1253,19 +1266,43 @@ export function BoardViewer({
     return { shiftKey, ctrlKey, metaKey };
   }
 
-  function groupCards(selectedIds: readonly string[]): boolean {
+  function groupCards(
+    selectedIds: readonly string[],
+    selectedGroupIds: readonly string[] = [],
+  ): boolean {
     if (!canGroups) return false;
-    const nodeIds = [...new Set(selectedIds.filter(id => cards.has(id)))];
-    if (!nodeIds.length) return false;
-    const exact = sceneRef.current.groups.find(
-      g => g.nodeIds.length === nodeIds.length && g.nodeIds.every(id => nodeIds.includes(id)),
+    const validCardIds = [...new Set(selectedIds.filter(id => cards.has(id)))];
+    const partition = partitionGroupSelection(
+      sceneRef.current.groups,
+      validCardIds,
+      selectedGroupIds,
     );
-    if (exact) {
+    if (partition.rootGroupIds.length === 1 && partition.directCardIds.length === 0) {
+      const only = sceneRef.current.groups.find(g => g.id === partition.rootGroupIds[0]);
+      if (!only) return false;
       focus(null);
-      store.setSelectedGroup(exact.id);
+      store.setSelectedGroup(only.id);
       return true;
     }
-    const frame = computeGroupFrame(sceneRef.current.cards, nodeIds);
+    if (!partition.directCardIds.length && !partition.rootGroupIds.length) return false;
+    if (partition.rootGroupIds.length === 0) {
+      const exact = sceneRef.current.groups.find(
+        g =>
+          g.nodeIds.length === partition.directCardIds.length
+          && g.nodeIds.every(id => partition.directCardIds.includes(id)),
+      );
+      if (exact) {
+        focus(null);
+        store.setSelectedGroup(exact.id);
+        return true;
+      }
+    }
+    const frame = computeGroupFrame(
+      sceneRef.current.cards,
+      [...new Set([...partition.directCardIds, ...partition.protectedCardIds])],
+      sceneRef.current.groups,
+      partition.protectedGroupIds,
+    );
     if (!frame) return false;
     const groupId = nextId();
     const name = nextGroupName(sceneRef.current.groups);
@@ -1275,7 +1312,10 @@ export function BoardViewer({
     setEditingReadyCardId(null);
     pendingSelectGroupIdRef.current = groupId;
     pendingEditGroupIdRef.current = groupId;
-    commit({ type: "create-group", group: { id: groupId, name, nodeIds, ...frame } });
+    commit({
+      type: "create-group",
+      group: { id: groupId, name, nodeIds: partition.directCardIds, ...frame },
+    });
     return true;
   }
 
@@ -2261,15 +2301,18 @@ export function BoardViewer({
       setEditingEdgeId(null);
       setEditingGroupId(null);
       const snap = store.getChromeSnapshot();
-      const targetIds =
-        snap.selectedCardIds.has(hit.cardId) && snap.selectedCardIds.size > 1
-          ? [...snap.selectedCardIds]
-          : [hit.cardId];
+      const keep =
+        snap.selectedCardIds.has(hit.cardId)
+        && (snap.selectedCardIds.size > 1 || snap.selectedGroupIds.size > 0);
+      const targetIds = keep ? [...snap.selectedCardIds] : [hit.cardId];
       focus(null);
-      if (targetIds.length === 1) store.setSelectedCards(targetIds);
+      if (!keep) store.setSelectedCards(targetIds);
       const colors = targetIds.map(id => normalizeCardColor(cards.get(id)?.color));
       const uniformColor: CardColor | "" =
         colors.length > 0 && colors.every(c => c === colors[0]) ? colors[0]! : "";
+      const canGroup =
+        canGroups
+        && partitionGroupSelection(scene.groups, targetIds, keep ? snap.selectedGroupIds : []).topLevelCount > 1;
       menuKeyRef.current += 1;
       setContextMenu({
         key: menuKeyRef.current,
@@ -2280,7 +2323,7 @@ export function BoardViewer({
           cardIds: targetIds,
           uniformColor,
           canRecolor,
-          canGroup: canGroups && targetIds.length > 1,
+          canGroup,
           canDuplicate: canClone,
           canDelete,
         },
@@ -2409,8 +2452,10 @@ export function BoardViewer({
       && !e.shiftKey
       && e.key.toLowerCase() === "g"
     ) {
-      const selected = [...store.getChromeSnapshot().selectedCardIds];
-      if (selected.length > 0 && groupCards(selected)) {
+      const snap = store.getChromeSnapshot();
+      const selectedCards = [...snap.selectedCardIds];
+      const selectedGroups = [...snap.selectedGroupIds];
+      if ((selectedCards.length > 0 || selectedGroups.length > 0) && groupCards(selectedCards, selectedGroups)) {
         e.preventDefault();
       }
       return;
@@ -2814,7 +2859,7 @@ export function BoardViewer({
               ref={selectionBarRef}
               theme={theme}
               className="q-chrome-abs"
-              onGroup={() => groupCards([...multiSelection])}
+              onGroup={() => groupCards(multiSelection.cardIds, multiSelection.groupIds)}
             />
           )}
 
@@ -2930,7 +2975,7 @@ export function BoardViewer({
           onClose={() => setContextMenu(null)}
           onRecolorCards={(ids, color) => commit({ type: "recolor-cards", ids, color })}
           onGroupCards={ids => {
-            groupCards(ids);
+            groupCards(ids, [...store.getChromeSnapshot().selectedGroupIds]);
           }}
           onDuplicateCards={ids => duplicateCards(ids)}
           onDeleteCards={ids => {

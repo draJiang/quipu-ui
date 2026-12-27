@@ -274,6 +274,80 @@ test("marquee multi-select creates, renames, recolors, moves, and ungroups a Gro
   expect(data.cards.some(c => c.id === "pitch")).toBe(true);
 });
 
+test("grouping an existing Group with an outside card preserves the inner Group", async ({ page }) => {
+  await page.goto("/");
+  const noteBox = (await card(page, "note").boundingBox())!;
+  const pitchBox = (await card(page, "pitch").boundingBox())!;
+  const waveBox = (await card(page, "wave").boundingBox())!;
+
+  // 1. Create inner group from note + pitch, rename it, and color it Blue
+  await page.mouse.move(noteBox.x - 10, noteBox.y - 10);
+  await page.mouse.down();
+  await page.mouse.move(pitchBox.x + pitchBox.width + 10, pitchBox.y + pitchBox.height + 10, { steps: 6 });
+  await page.mouse.up();
+  const bar = page.getByRole("toolbar", { name: "Selected cards" });
+  await expect(bar).toBeVisible();
+  await bar.getByRole("button", { name: "Group" }).click();
+
+  const groupInput = page.getByRole("textbox", { name: "Group name" });
+  await expect(groupInput).toBeVisible();
+  await groupInput.fill("Inner");
+  await groupInput.press("Enter");
+  await expect(groupInput).toHaveCount(0);
+
+  const groupMenuBtn = page.getByRole("button", { name: "Group menu" });
+  await expect(groupMenuBtn).toBeVisible();
+  await groupMenuBtn.click();
+  await page.getByRole("menuitemradio", { name: "Blue color" }).click();
+
+  let data = await exported(page);
+  const innerBefore = data.groups.find(g => g.name === "Inner")!;
+  expect(innerBefore).toBeTruthy();
+  expect(innerBefore.color).toBe("blue");
+
+  // 2. Marquee select the Inner group + the outside wave card
+  const left = Math.min(noteBox.x, pitchBox.x) - 40;
+  const top = Math.min(noteBox.y, waveBox.y) - 40;
+  const right = waveBox.x + waveBox.width + 30;
+  const bottom = Math.max(pitchBox.y + pitchBox.height, waveBox.y + waveBox.height) + 40;
+  await page.mouse.move(left, top);
+  await page.mouse.down();
+  await page.mouse.move(right, bottom, { steps: 8 });
+  await page.mouse.up();
+
+  await expect(bar).toBeVisible();
+  await bar.getByRole("button", { name: "Group" }).click();
+  await expect(groupInput).toBeVisible();
+  await groupInput.fill("Outer");
+  await groupInput.press("Enter");
+  await expect(groupInput).toHaveCount(0);
+
+  data = await exported(page);
+  const innerAfter = data.groups.find(g => g.id === innerBefore.id)!;
+  const outer = data.groups.find(g => g.name === "Outer")!;
+  expect(innerAfter).toBeTruthy();
+  expect(innerAfter.name).toBe("Inner");
+  expect(innerAfter.color).toBe("blue");
+  expect(innerAfter.nodeIds).toEqual(innerBefore.nodeIds);
+  expect(outer).toBeTruthy();
+  expect(outer.nodeIds).not.toContain("note");
+  expect(outer.nodeIds).not.toContain("pitch");
+  expect(outer.nodeIds).toContain("wave");
+  // Outer wraps inner completely with top clearance for the inner label
+  expect(outer.x).toBeLessThanOrEqual(innerAfter.x);
+  expect(outer.y).toBeLessThanOrEqual(innerAfter.y - 24);
+  expect(outer.x + outer.width).toBeGreaterThanOrEqual(innerAfter.x + innerAfter.width);
+  expect(outer.y + outer.height).toBeGreaterThanOrEqual(innerAfter.y + innerAfter.height);
+
+  // 3. Ungrouping Outer preserves Inner and all cards
+  await page.locator(".q-board").focus();
+  await page.keyboard.press("Backspace");
+  data = await exported(page);
+  expect(data.groups.some(g => g.name === "Outer")).toBe(false);
+  expect(data.groups.find(g => g.id === innerBefore.id)?.name).toBe("Inner");
+  expect(data.cards.some(c => c.id === "wave")).toBe(true);
+});
+
 test("context menu recolors/duplicates/deletes cards and creates + inline-edits Markdown text cards", async ({ page }) => {
   await page.goto("/");
   const note = card(page, "note");

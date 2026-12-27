@@ -1,4 +1,9 @@
-import { collectNestedGroups, isNestedGroup, rectInsideFrame } from "./engine/board-group-geometry.js";
+import {
+  collectNestedGroups,
+  computeNestedGroupFrame,
+  isNestedGroup,
+  rectInsideFrame,
+} from "./engine/board-group-geometry.js";
 import { clampCameraCoordinate } from "./engine/camera.js";
 import { storedCardColor, type CardColor } from "./engine/card-colors.js";
 import { cleanGroupName, cleanLinkLabel, linkArrow } from "./engine/link-dot.js";
@@ -47,27 +52,20 @@ export function nextGroupName(groups: readonly Pick<Group, "name">[]): string {
 export function computeGroupFrame(
   cards: readonly Pick<Card, "id" | "x" | "y" | "width" | "height">[],
   memberIds: readonly string[],
+  groups: readonly Pick<Group, "id" | "x" | "y" | "width" | "height">[] = [],
+  groupIds: readonly string[] = [],
 ): { x: number; y: number; width: number; height: number } | null {
   const members = new Set(memberIds);
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let count = 0;
-  for (const card of cards) {
-    if (!members.has(card.id)) continue;
-    count += 1;
-    minX = Math.min(minX, card.x);
-    minY = Math.min(minY, card.y);
-    maxX = Math.max(maxX, card.x + card.width);
-    maxY = Math.max(maxY, card.y + card.height);
-  }
-  if (!count) return null;
+  const cardRects = cards.filter(card => members.has(card.id));
+  const selectedGroups = new Set(groupIds);
+  const groupRects = selectedGroups.size > 0 ? groups.filter(group => selectedGroups.has(group.id)) : [];
+  const frame = computeNestedGroupFrame(cardRects, groupRects, GROUP_PAD);
+  if (!frame) return null;
   return {
-    x: clampCameraCoordinate(minX - GROUP_PAD),
-    y: clampCameraCoordinate(minY - GROUP_PAD),
-    width: Math.max(GROUP_FRAME_MIN, Math.min(GROUP_FRAME_MAX, maxX - minX + GROUP_PAD * 2)),
-    height: Math.max(GROUP_FRAME_MIN, Math.min(GROUP_FRAME_MAX, maxY - minY + GROUP_PAD * 2)),
+    x: clampCameraCoordinate(frame.x),
+    y: clampCameraCoordinate(frame.y),
+    width: Math.max(GROUP_FRAME_MIN, Math.min(GROUP_FRAME_MAX, frame.width)),
+    height: Math.max(GROUP_FRAME_MIN, Math.min(GROUP_FRAME_MAX, frame.height)),
   };
 }
 
