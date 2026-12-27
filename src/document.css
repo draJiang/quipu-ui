@@ -385,13 +385,31 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* BlockNote indents children by 24px, but places their guide only 4px into
-   the parent. List markers are centered at 10px (24px gutter, 4px padding).
-   Center the 1px guide beneath the parent marker at every list depth. */
-.bn-editor .bn-block:has(> .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"])) > .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])::before {
-  left: -14.5px;
+/* BlockNote draws child indent guides on nested .bn-block-outer::before, which
+   only begins below the parent's .bn-block-content and leaves a gap beside
+   wrapped parent lines. For list parents (bullet, numbered, check), draw one
+   continuous 1px guide on the parent .bn-block::after centered beneath the
+   marker at x=10px (24px gutter, 4px padding) starting right below line 1,
+   and suppress the per-child ::before guide. */
+.bn-editor .bn-block-outer:not([data-bullet-collapsed="true"]) > .bn-block:not(:has(> .bn-toggle-wrapper)):has(> .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"])):has(> .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])) {
+  position: relative;
 }
-.bn-editor .bn-block-group .bn-block:not(:has(.bn-toggle-wrapper)) .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
+.bn-editor .bn-block-outer:not([data-bullet-collapsed="true"]) > .bn-block:not(:has(> .bn-toggle-wrapper)):has(> .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"])):has(> .bn-block-group > .bn-block-outer:not([data-prev-depth-changed]))::after {
+  content: "";
+  position: absolute;
+  left: 9.5px;
+  top: calc(var(--bn-bullet-pad-top, 3px) + 1.5em);
+  bottom: 0;
+  width: 0;
+  border-left: 1px solid var(--list-guide-color);
+  pointer-events: none;
+  transition: border-left-color 120ms ease;
+}
+.bn-editor .bn-block:has(> .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"])) > .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])::before {
+  content: none;
+  border-left: 0;
+}
+.bn-editor .bn-block-group .bn-block:not(:has(> .bn-toggle-wrapper)) .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
   border-left-color: var(--list-guide-color);
 }
 

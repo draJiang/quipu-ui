@@ -928,3 +928,144 @@ test("highlight cards support inline note editing while keeping source and quote
   expect(updated?.content).toBe("Great framing for calm UI.");
   await expect(hl.locator(".bn-block-content").first()).toContainText("Great framing for calm UI.");
 });
+
+test("nested list guide line runs continuously beside wrapped parent lines", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const host = document.createElement("div");
+    host.className = "q-ui";
+    host.id = "list-guide-test-host";
+    host.style.cssText =
+      "position:fixed;inset:40px auto auto 40px;width:440px;padding:24px;background:#fff;color:#111;z-index:99999;border:1px solid #ddd;border-radius:12px;";
+    host.innerHTML = `
+      <div class="bn-container bn-default-styles">
+        <div class="bn-editor">
+          <div class="bn-block-group" data-node-type="blockGroup">
+            <div class="bn-block-outer" data-node-type="blockOuter" data-id="b1">
+              <div class="bn-block" data-node-type="blockContainer">
+                <div class="bn-block-content" data-content-type="bulletListItem">
+                  <p class="bn-inline-content"><strong>No spinners for basic work:</strong> Opening a note, searching, or rearranging a canvas should feel instantaneous.</p>
+                </div>
+                <div class="bn-block-group" data-node-type="blockGroup">
+                  <div class="bn-block-outer" data-node-type="blockOuter" data-id="b1-1">
+                    <div class="bn-block" data-node-type="blockContainer">
+                      <div class="bn-block-content" data-content-type="bulletListItem">
+                        <p class="bn-inline-content"><strong>Longevity over lock-in:</strong> Plain Markdown, JSON Canvas, and EPUB remain readable decades after any single app disappears.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="bn-block-outer" data-node-type="blockOuter" data-id="n1">
+              <div class="bn-block" data-node-type="blockContainer">
+                <div class="bn-block-content" data-content-type="numberedListItem" data-index="1">
+                  <p class="bn-inline-content">Numbered parent item that wraps across multiple lines to verify continuity.</p>
+                </div>
+                <div class="bn-block-group" data-node-type="blockGroup">
+                  <div class="bn-block-outer" data-node-type="blockOuter" data-id="n1-1">
+                    <div class="bn-block" data-node-type="blockContainer">
+                      <div class="bn-block-content" data-content-type="numberedListItem" data-index="1">
+                        <p class="bn-inline-content">Nested numbered child item.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="bn-block-outer" data-node-type="blockOuter" data-id="c1">
+              <div class="bn-block" data-node-type="blockContainer">
+                <div class="bn-block-content" data-content-type="checkListItem" data-checked="false">
+                  <div><input type="checkbox" /></div>
+                  <p class="bn-inline-content">Checklist parent item that wraps across multiple lines to verify continuity.</p>
+                </div>
+                <div class="bn-block-group" data-node-type="blockGroup">
+                  <div class="bn-block-outer" data-node-type="blockOuter" data-id="c1-1">
+                    <div class="bn-block" data-node-type="blockContainer">
+                      <div class="bn-block-content" data-content-type="checkListItem" data-checked="false">
+                        <div><input type="checkbox" /></div>
+                        <p class="bn-inline-content">Nested checklist child item.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="bn-block-outer" data-node-type="blockOuter" data-id="b2">
+              <div class="bn-block" data-node-type="blockContainer">
+                <div class="bn-block-content" data-content-type="bulletListItem">
+                  <p class="bn-inline-content"><strong>Offline by default:</strong> Reading and writing on a train should work identically to sitting at a desk.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(host);
+  });
+
+  const host = page.locator("#list-guide-test-host");
+  await expect(host).toBeVisible();
+
+  const metrics = await host.evaluate(el => {
+    const result: Record<string, {
+      parentHeight: number;
+      contentHeight: number;
+      childGroupTop: number;
+      afterContent: string;
+      afterLeft: number;
+      afterTop: number;
+      afterHeight: number;
+      afterBorderLeft: string;
+      childBeforeContent: string;
+    }> = {};
+    for (const id of ["b1", "n1", "c1"]) {
+      const outer = el.querySelector<HTMLElement>(`.bn-block-outer[data-id="${id}"]`)!;
+      const block = outer.querySelector<HTMLElement>(":scope > .bn-block")!;
+      const content = block.querySelector<HTMLElement>(":scope > .bn-block-content")!;
+      const group = block.querySelector<HTMLElement>(":scope > .bn-block-group")!;
+      const child = group.querySelector<HTMLElement>(":scope > .bn-block-outer")!;
+      const after = getComputedStyle(block, "::after");
+      const childBefore = getComputedStyle(child, "::before");
+      const blockRect = block.getBoundingClientRect();
+      const groupRect = group.getBoundingClientRect();
+      result[id] = {
+        parentHeight: blockRect.height,
+        contentHeight: content.getBoundingClientRect().height,
+        childGroupTop: groupRect.top - blockRect.top,
+        afterContent: after.content,
+        afterLeft: parseFloat(after.left),
+        afterTop: parseFloat(after.top),
+        afterHeight: parseFloat(after.height),
+        afterBorderLeft: after.borderLeftWidth,
+        childBeforeContent: childBefore.content,
+      };
+    }
+    return result;
+  });
+
+  for (const id of ["b1", "n1", "c1"]) {
+    const m = metrics[id]!;
+    // Parent text wrapped to multiple lines so contentHeight > 45px.
+    expect(m.contentHeight).toBeGreaterThan(45);
+    expect(m.afterContent).toBe('""');
+    expect(m.afterLeft).toBeCloseTo(9.5, 1);
+    expect(m.afterBorderLeft).toBe("1px");
+    // Starts right below line 1 (~27px at 16px body), well above childGroupTop!
+    expect(m.afterTop).toBeLessThan(m.childGroupTop - 20);
+    expect(m.afterTop + m.afterHeight).toBeCloseTo(m.parentHeight, 1);
+    // Child ::before guide is suppressed so there is no double-drawn line.
+    expect(m.childBeforeContent).toBe("none");
+  }
+
+  // Collapsed bullet hides both child group and parent guide line.
+  await host.evaluate(el => {
+    el.querySelector('.bn-block-outer[data-id="b1"]')!.setAttribute("data-bullet-collapsed", "true");
+  });
+  const collapsedAfter = await host.evaluate(el => {
+    const block = el.querySelector('.bn-block-outer[data-id="b1"] > .bn-block')!;
+    return getComputedStyle(block, "::after").content;
+  });
+  expect(collapsedAfter).toBe("none");
+});

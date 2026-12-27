@@ -159,7 +159,10 @@ img.ProseMirror-separator {
 .bn-editor[contenteditable="true"] .bn-block-outer[data-bullet-collapsible="true"][data-bullet-marker-hover="true"] > .bn-block > .bn-block-content[data-content-type="bulletListItem"]::before {
   color: color-mix(in srgb, var(--foreground) var(--list-bullet-hover-alpha), transparent);
 }
-.bn-editor[contenteditable="true"] .bn-block-group .bn-block:not(:has(.bn-toggle-wrapper)):hover > .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])::before {
+.bn-editor[contenteditable="true"] .bn-block-outer:not([data-bullet-collapsed="true"]) > .bn-block:not(:has(> .bn-toggle-wrapper)):has(> .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"])):has(> .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])):hover::after {
+  border-left-color: var(--list-guide-hover-color);
+}
+.bn-editor[contenteditable="true"] .bn-block-group .bn-block:not(:has(> .bn-toggle-wrapper)):not(:has(> .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"], [data-content-type="checkListItem"]))):hover > .bn-block-group > .bn-block-outer:not([data-prev-depth-changed])::before {
   border-left-color: var(--list-guide-hover-color);
 }
 
