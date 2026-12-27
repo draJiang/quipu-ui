@@ -82,8 +82,54 @@ import type { BoardEdit, BoardFocusOptions, BoardProps, BoardScene, Card, Edge, 
 
 const SIDES: readonly Side[] = ["top", "right", "bottom", "left"];
 const DEFAULT_TEXT_CARD_SIZE = { width: 320, height: 96 };
+const DEFAULT_HIGHLIGHT_NOTE_PLACEHOLDER = "Write your thoughts…";
 const CARD_AUTO_HEIGHT_MAX = 800;
 const DUPLICATE_OFFSET_WORLD = 28;
+
+function isInlineEditableCard(card: Pick<Card, "kind"> | undefined): boolean {
+  return card?.kind === "text" || card?.kind === "note" || card?.kind === "highlight";
+}
+
+function resolveInlineEditEntry(
+  card: Card,
+  surfaceEl: HTMLElement | null,
+  clientX: number,
+  clientY: number,
+): { focusTitle: boolean; clickPoint: { x: number; y: number } | undefined } {
+  const cardEl = surfaceEl?.querySelector<HTMLElement>(
+    `[data-quipu-card="${CSS.escape(card.id)}"]`,
+  );
+  if (card.kind === "highlight") {
+    const headerRect = cardEl
+      ?.querySelector<HTMLElement>("[data-highlight-header]")
+      ?.getBoundingClientRect();
+    const clickedHeader = Boolean(
+      headerRect
+      && clientX >= headerRect.left
+      && clientX <= headerRect.right
+      && clientY >= headerRect.top
+      && clientY <= headerRect.bottom,
+    );
+    return {
+      focusTitle: false,
+      clickPoint: clickedHeader ? undefined : { x: clientX, y: clientY },
+    };
+  }
+  const titleRect = cardEl
+    ?.querySelector<HTMLElement>("[data-note-title-bar]")
+    ?.getBoundingClientRect();
+  const clickedTitle = Boolean(
+    titleRect
+    && clientX >= titleRect.left
+    && clientX <= titleRect.right
+    && clientY >= titleRect.top
+    && clientY <= titleRect.bottom,
+  );
+  return {
+    focusTitle: clickedTitle,
+    clickPoint: clickedTitle ? undefined : { x: clientX, y: clientY },
+  };
+}
 
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const midpoint = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
@@ -275,6 +321,7 @@ function CardTextEditor({
   onHeightChange: (nextHeight: number) => void;
   registerFlush: (flush: (() => void) | null) => void;
 }) {
+  const isHighlight = card.kind === "highlight";
   const hasEditableTitle = hasCardTitleBar(card);
   const frameRef = useRef<HTMLElement>(null);
   const titleInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -363,7 +410,12 @@ function CardTextEditor({
         collapseStore={collapseStore}
         frameRef={frameRef}
       >
-        {hasEditableTitle ? (
+        {isHighlight && (card.title || card.quote) ? (
+          <div className="q-highlight-header" data-highlight-header="">
+            {card.title ? <div className="q-source">{card.title}</div> : null}
+            {card.quote ? <blockquote className="quipu-highlight-quote">{card.quote}</blockquote> : null}
+          </div>
+        ) : hasEditableTitle ? (
           <QuipuNoteTitle
             value={draftTitle}
             variant="card"
@@ -400,8 +452,8 @@ function CardTextEditor({
         <QuipuCardEditor
           initialMarkdown={card.content ?? ""}
           theme={theme}
-          ariaLabel="Card text"
-          placeholder={DEFAULT_CARD_EDITOR_PLACEHOLDER}
+          ariaLabel={isHighlight ? "Highlight note" : "Card text"}
+          placeholder={isHighlight ? DEFAULT_HIGHLIGHT_NOTE_PLACEHOLDER : DEFAULT_CARD_EDITOR_PLACEHOLDER}
           autoFocus={!focusTitle}
           commitOnBlur={false}
           initialClientPoint={focusTitle ? undefined : initialClientPoint}
@@ -430,10 +482,12 @@ function CardTextEditor({
             handleEscape(buildPayload(markdown, dirty))
           }
           onContentHeightChange={contentHeight => {
-            const titleEl = frameRef.current?.querySelector<HTMLElement>("[data-note-title-bar]");
-            const titleExtra = titleEl ? titleEl.offsetHeight : 0;
+            const headerEl = frameRef.current?.querySelector<HTMLElement>(
+              isHighlight ? "[data-highlight-header]" : "[data-note-title-bar]",
+            );
+            const headerExtra = headerEl ? headerEl.offsetHeight : 0;
             // 32px vertical frame padding (1rem top + 1rem bottom) + 2px border.
-            const desired = Math.ceil(contentHeight + titleExtra + 34);
+            const desired = Math.ceil(contentHeight + headerExtra + 34);
             const clamped = Math.max(card.height, Math.min(CARD_AUTO_HEIGHT_MAX, desired));
             if (clamped > card.height) {
               onHeightChange(clamped);
@@ -1678,7 +1732,7 @@ export function BoardViewer({
       const canActivateInlineEditor =
         canEditText
         && editingCardId !== hit.cardId
-        && (hitCard?.kind === "text" || hitCard?.kind === "note")
+        && isInlineEditableCard(hitCard)
         && !target.closest("a[href], [data-reference-href], button");
       if (!canActivateInlineEditor) {
         return;
@@ -2104,22 +2158,12 @@ export function BoardViewer({
           focus(g.card.id);
           if (narrow && coarsePointer && e.pointerType === "touch") {
             setReaderCardId(g.card.id);
-          } else if (canEditText && (g.card.kind === "text" || g.card.kind === "note")) {
+          } else if (canEditText && isInlineEditableCard(g.card)) {
             setEditingEdgeId(null);
             setEditingGroupId(null);
-            const titleBar = surface.current?.querySelector<HTMLElement>(
-              `[data-quipu-card="${CSS.escape(g.card.id)}"] [data-note-title-bar]`,
-            );
-            const titleRect = titleBar?.getBoundingClientRect();
-            const clickedTitle = Boolean(
-              titleRect
-              && e.clientX >= titleRect.left
-              && e.clientX <= titleRect.right
-              && e.clientY >= titleRect.top
-              && e.clientY <= titleRect.bottom,
-            );
-            editFocusTitleRef.current = clickedTitle;
-            editClickPointRef.current = clickedTitle ? undefined : { x: e.clientX, y: e.clientY };
+            const entry = resolveInlineEditEntry(g.card, surface.current, e.clientX, e.clientY);
+            editFocusTitleRef.current = entry.focusTitle;
+            editClickPointRef.current = entry.clickPoint;
             setEditingCardHeight(null);
             setEditingReadyCardId(null);
             setEditingCardId(g.card.id);
@@ -2524,23 +2568,13 @@ export function BoardViewer({
 
     if (hit.kind === "card" && canEditText) {
       const card = cards.get(hit.cardId);
-      if (card && (card.kind === "text" || card.kind === "note") && editingCardId !== card.id) {
+      if (card && isInlineEditableCard(card) && editingCardId !== card.id) {
         e.preventDefault();
         setEditingEdgeId(null);
         setEditingGroupId(null);
-        const titleBar = surface.current?.querySelector<HTMLElement>(
-          `[data-quipu-card="${CSS.escape(card.id)}"] [data-note-title-bar]`,
-        );
-        const titleRect = titleBar?.getBoundingClientRect();
-        const clickedTitle = Boolean(
-          titleRect
-          && e.clientX >= titleRect.left
-          && e.clientX <= titleRect.right
-          && e.clientY >= titleRect.top
-          && e.clientY <= titleRect.bottom,
-        );
-        editFocusTitleRef.current = clickedTitle;
-        editClickPointRef.current = clickedTitle ? undefined : { x: e.clientX, y: e.clientY };
+        const entry = resolveInlineEditEntry(card, surface.current, e.clientX, e.clientY);
+        editFocusTitleRef.current = entry.focusTitle;
+        editClickPointRef.current = entry.clickPoint;
         setEditingCardHeight(null);
         setEditingReadyCardId(null);
         store.setSelectedCards([card.id]);

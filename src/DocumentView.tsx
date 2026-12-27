@@ -75,12 +75,21 @@ export const CardFrame = memo(function CardFrame({
           ? <img src={src} alt={card.alt ?? card.title ?? ""} draggable={false} />
           : <span>{card.alt || "Image unavailable"}</span>
         : <>
-          {card.kind === "highlight"
-            ? (card.title ? <div className="q-source">{card.title}</div> : null)
-            : hasCardTitleBar(card)
-              ? <QuipuNoteTitle value={card.title ?? ""} variant="card" readOnly />
-              : null}
-          {card.quote && <blockquote className="quipu-highlight-quote">{card.quote}</blockquote>}
+          {card.kind === "highlight" ? (
+            card.title || card.quote ? (
+              <div className="q-highlight-header" data-highlight-header="">
+                {card.title ? <div className="q-source">{card.title}</div> : null}
+                {card.quote ? <blockquote className="quipu-highlight-quote">{card.quote}</blockquote> : null}
+              </div>
+            ) : null
+          ) : (
+            <>
+              {hasCardTitleBar(card)
+                ? <QuipuNoteTitle value={card.title ?? ""} variant="card" readOnly />
+                : null}
+              {card.quote ? <blockquote className="quipu-highlight-quote">{card.quote}</blockquote> : null}
+            </>
+          )}
           {card.content && (
             <DocumentView
               content={card.content}

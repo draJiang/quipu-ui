@@ -858,3 +858,73 @@ test("BoardHandle focusCard animates camera smoothly in center/reveal modes and 
   const settledVp = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
   expect(settledVp.zoom).toBeCloseTo(initialVp.zoom, 2);
 });
+
+test("highlight cards support inline note editing while keeping source and quote read-only", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".q-node")).toHaveCount(6);
+
+  const vp = await page.evaluate(() => (window as any).__quipuBoardDemo.getViewport());
+  expect(vp).not.toBeNull();
+
+  await page.evaluate(({ vp }) => {
+    (window as any).__quipuBoardDemo.insertAndSelect({
+      id: "hl-edit-card",
+      kind: "highlight",
+      title: "Designing Calm Technology",
+      quote: "Technology should inform and create calm.",
+      content: "",
+      x: Math.round(vp.center.x - 160),
+      y: Math.round(vp.center.y - 90),
+      width: 320,
+      height: 180,
+    });
+  }, { vp });
+
+  const hl = card(page, "hl-edit-card");
+  await expect(hl.locator(".q-source")).toHaveText("Designing Calm Technology");
+  await expect(hl.locator(".quipu-highlight-quote")).toHaveText("Technology should inform and create calm.");
+  await expect(hl.locator("[data-note-title-bar]")).toHaveCount(0);
+
+  const beforeQuoteTop = await hl.evaluate(el => {
+    const quote = el.querySelector<HTMLElement>(".quipu-highlight-quote");
+    return quote ? quote.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+  });
+  expect(beforeQuoteTop).not.toBeNull();
+
+  // Click the quote area: opens note editor with read-only header intact and no phantom title bar.
+  const qc = await center(hl.locator(".quipu-highlight-quote"));
+  await page.mouse.click(qc.x, qc.y);
+  const editor = hl.getByRole("textbox", { name: "Highlight note" });
+  await expect(editor).toBeVisible();
+  await expect(hl.locator('[data-handoff-ready="true"]')).toBeVisible();
+  await expect(hl.locator(".q-source")).toHaveText("Designing Calm Technology");
+  await expect(hl.locator(".quipu-highlight-quote")).toHaveText("Technology should inform and create calm.");
+  await expect(hl.locator("[data-note-title-bar]")).toHaveCount(0);
+
+  const activeQuoteTop = await hl.evaluate(el => {
+    const quote = el.querySelector<HTMLElement>(".quipu-highlight-quote");
+    return quote ? quote.getBoundingClientRect().top - el.getBoundingClientRect().top : null;
+  });
+  expect(activeQuoteTop).not.toBeNull();
+  expect(Math.abs(activeQuoteTop! - beforeQuoteTop!)).toBeLessThanOrEqual(2);
+
+  // Escape without editing leaves content unchanged.
+  await page.keyboard.press("Escape");
+  await expect(editor).toHaveCount(0);
+  const untouched = await exported(page);
+  expect(untouched.cards.find(item => item.id === "hl-edit-card")?.content).toBe("");
+
+  // Re-enter, type a note, and commit with Cmd/Ctrl+Enter.
+  await page.mouse.click(qc.x, qc.y);
+  await expect(editor).toBeVisible();
+  await page.keyboard.type("Great framing for calm UI.");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(editor).toHaveCount(0);
+
+  const saved = await exported(page);
+  const updated = saved.cards.find(item => item.id === "hl-edit-card");
+  expect(updated?.title).toBe("Designing Calm Technology");
+  expect(updated?.quote).toBe("Technology should inform and create calm.");
+  expect(updated?.content).toBe("Great framing for calm UI.");
+  await expect(hl.locator(".bn-block-content").first()).toContainText("Great framing for calm UI.");
+});
