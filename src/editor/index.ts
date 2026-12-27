@@ -54,6 +54,7 @@ export {
   whenBoardRests,
 } from "./board-gesture.js";
 export {
+  hasPendingReactNodeViews,
   waitForImage,
   whenEditorImagesReady,
 } from "./image-ready.js";

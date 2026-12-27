@@ -46,6 +46,7 @@ export {
   QuipuNoteTitle,
   createBlockNoteHtmlSerializer,
   defaultQuipuHtmlSerializer,
+  hasPendingReactNodeViews,
   normalizeSubmittedNoteTitle,
   parseMarkdownToBlocks,
   serializeBlocksToMarkdown,

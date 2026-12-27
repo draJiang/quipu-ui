@@ -12,8 +12,10 @@ import {
 } from "@quipu/ui";
 import {
   extractBlocksPlainText,
+  hasPendingReactNodeViews,
   safePreviewExternalHref,
   safePreviewImageUrl,
+  whenEditorImagesReady,
 } from "@quipu/ui/editor";
 
 test("BoardScrollStore preserves user scroll offsets and ignores non-user clamp scrolls", () => {
@@ -145,4 +147,79 @@ test("preview URL and plain-text helpers sanitize unsafe schemes and extract blo
     ]),
     "Intro\nParent\nChild",
   );
+});
+
+test("hasPendingReactNodeViews and whenEditorImagesReady wait for empty .react-renderer portals", async () => {
+  type FakeRenderer = { firstChild: object | null };
+  const renderers: FakeRenderer[] = [{ firstChild: null }, { firstChild: {} }];
+  const images: HTMLImageElement[] = [];
+  const fakeRoot = {
+    querySelectorAll(selector: string) {
+      if (selector === ".react-renderer") return renderers;
+      if (selector === "img.bn-visual-media") return images;
+      return [];
+    },
+  } as unknown as HTMLElement;
+
+  assert.equal(hasPendingReactNodeViews(fakeRoot), true);
+
+  const state: { notify: (() => void) | null; disconnected: boolean } = {
+    notify: null,
+    disconnected: false,
+  };
+  const prevMO = globalThis.MutationObserver;
+  class FakeMutationObserver {
+    constructor(cb: MutationCallback) {
+      state.notify = () => cb([], this as unknown as MutationObserver);
+    }
+    observe() {}
+    disconnect() {
+      state.disconnected = true;
+    }
+    takeRecords() {
+      return [];
+    }
+  }
+  globalThis.MutationObserver = FakeMutationObserver as unknown as typeof MutationObserver;
+
+  try {
+    let readyCount = 0;
+    const cancel = whenEditorImagesReady(fakeRoot, () => {
+      readyCount += 1;
+    });
+    assert.equal(typeof cancel, "function");
+    assert.equal(readyCount, 0, "must not reveal synchronously while .react-renderer is empty");
+
+    // Partial mutation while renderer is still empty keeps waiting.
+    state.notify?.();
+    assert.equal(readyCount, 0);
+
+    // Once portal mounts its firstChild, onReady fires and observer disconnects.
+    renderers[0]!.firstChild = { nodeName: "SPAN" };
+    assert.equal(hasPendingReactNodeViews(fakeRoot), false);
+    state.notify?.();
+    assert.equal(readyCount, 1);
+    assert.equal(state.disconnected, true);
+
+    // Plain editor with no pending renderers or images reveals synchronously.
+    let syncReady = 0;
+    const syncCancel = whenEditorImagesReady(fakeRoot, () => {
+      syncReady += 1;
+    });
+    assert.equal(syncReady, 1);
+    assert.equal(syncCancel, undefined);
+
+    // Cancel before portal mounts prevents onReady from firing.
+    renderers[0]!.firstChild = null;
+    let cancelledReady = 0;
+    const cancelEarly = whenEditorImagesReady(fakeRoot, () => {
+      cancelledReady += 1;
+    });
+    cancelEarly?.();
+    renderers[0]!.firstChild = { nodeName: "SPAN" };
+    state.notify?.();
+    assert.equal(cancelledReady, 0);
+  } finally {
+    globalThis.MutationObserver = prevMO;
+  }
 });
