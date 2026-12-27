@@ -1729,6 +1729,9 @@ function measureGroupLabelWorldWidth(name: string, worldFontPx: number): number 
   return measured;
 }
 
+/** Matches `--quipu-font-sans` so Canvas preview and DOM inline editor resolve the same glyphs (including CJK). */
+export const EDGE_NOTE_FONT_SANS =
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif';
 /** Note pill on a connection, in the same world units `drawEdge` paints. */
 export const EDGE_NOTE_FONT_PX = 14;
 export const EDGE_NOTE_PAD_X = 8;
@@ -1737,6 +1740,16 @@ export const EDGE_NOTE_LINE_HEIGHT = 18;
 export const EDGE_NOTE_PILL_H = 22;
 export const EDGE_NOTE_MAX_TEXT = 220;
 export const EDGE_NOTE_MIN_ZOOM = 0.22;
+
+function measureEdgeNoteWorldWidth(text: string, fontPx = EDGE_NOTE_FONT_PX): number {
+  if (!text) return 0;
+  const ctx = groupLabelMeasureContext();
+  if (!ctx) return fallbackGroupLabelWorldWidth(text, fontPx);
+  ctx.font = `500 ${fontPx}px ${EDGE_NOTE_FONT_SANS}`;
+  const measured = ctx.measureText(text).width;
+  if (!Number.isFinite(measured)) return fallbackGroupLabelWorldWidth(text, fontPx);
+  return measured;
+}
 
 export interface EdgeNoteLineLayout {
   lines: string[];
@@ -1773,7 +1786,7 @@ export function wrapEdgeNoteLines(
     let breakAt = -1;
     while (end < units.length) {
       const next = end + 1;
-      const width = measureGroupLabelWorldWidth(units.slice(index, next).join(""), fontPx);
+      const width = measureEdgeNoteWorldWidth(units.slice(index, next).join(""), fontPx);
       const fits = width <= limit || next === index + 1;
       if (!fits) break;
       const ch = units[end]!;
@@ -1807,7 +1820,7 @@ export function wrapEdgeNoteLines(
   }
   let maxLineWidth = 0;
   for (const line of lines) {
-    maxLineWidth = Math.max(maxLineWidth, measureGroupLabelWorldWidth(line, fontPx));
+    maxLineWidth = Math.max(maxLineWidth, measureEdgeNoteWorldWidth(line, fontPx));
   }
   return { lines, maxLineWidth };
 }

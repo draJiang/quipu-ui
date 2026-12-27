@@ -32,7 +32,10 @@ import {
   nextLinkArrow,
 } from "../engine/link-dot.js";
 import {
-  EDGE_NOTE_PILL_H,
+  EDGE_NOTE_LINE_HEIGHT,
+  EDGE_NOTE_MAX_TEXT,
+  EDGE_NOTE_PAD_X,
+  EDGE_NOTE_PAD_Y,
   edgeNotePillRect,
   layoutEdgeNotePill,
 } from "../engine/scene-store.js";
@@ -246,14 +249,38 @@ export const EdgeFloatingToolbar = forwardRef<HTMLDivElement, EdgeFloatingToolba
 export interface EdgeLabelEditorProps {
   initialValue: string;
   theme?: ColorScheme;
+  color?: CardColor;
   onCommit: (value: string) => void;
   onCancel: () => void;
   className?: string;
 }
 
+function measureDomSingleLineWidth(el: HTMLElement, text: string): number {
+  const cs = getComputedStyle(el);
+  const probe = document.createElement("span");
+  probe.style.position = "fixed";
+  probe.style.left = "-99999px";
+  probe.style.top = "-99999px";
+  probe.style.visibility = "hidden";
+  probe.style.pointerEvents = "none";
+  probe.style.whiteSpace = "pre";
+  probe.style.fontFamily = cs.fontFamily;
+  probe.style.fontSize = cs.fontSize;
+  probe.style.fontWeight = cs.fontWeight;
+  probe.style.fontStyle = cs.fontStyle;
+  probe.style.letterSpacing = cs.letterSpacing;
+  probe.style.lineHeight = cs.lineHeight;
+  probe.textContent = text;
+  document.body.appendChild(probe);
+  const width = probe.getBoundingClientRect().width;
+  probe.remove();
+  return width;
+}
+
 export function EdgeLabelEditor({
   initialValue,
   theme = "light",
+  color,
   onCommit,
   onCancel,
   className,
@@ -262,16 +289,45 @@ export function EdgeLabelEditor({
   const committed = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  const normalizedColor = normalizeCardColor(color);
+  const borderColor = normalizedColor !== "default"
+    ? CARD_COLOR_PALETTE[normalizedColor].swatch[theme].border
+    : undefined;
+
   const pillLayout = layoutEdgeNotePill(draft || "Label", { x: 0, y: 0 }, 1);
-  const pillWidth = Math.max(draft ? 0 : 72, Math.ceil(pillLayout?.rect.width ?? 72) + 2);
-  const pillHeight = Math.max(EDGE_NOTE_PILL_H + 2, Math.ceil(pillLayout?.rect.height ?? EDGE_NOTE_PILL_H) + 2);
+  const isSingleLine = (pillLayout?.lines.length ?? 1) <= 1;
+  const basePillHeight = EDGE_NOTE_LINE_HEIGHT + EDGE_NOTE_PAD_Y * 2;
+  const pillWidth = Math.max(draft ? 0 : 72, Math.ceil(pillLayout?.rect.width ?? 72));
+  const pillHeight = Math.max(basePillHeight, Math.ceil(pillLayout?.rect.height ?? basePillHeight));
+  const innerTarget = isSingleLine
+    ? pillWidth - 6
+    : Math.min(EDGE_NOTE_MAX_TEXT + 2, pillWidth - 6);
+  const padInline = Math.max(2, Math.floor((pillWidth - 2 - innerTarget) / 2));
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    el.style.width = `${pillWidth}px`;
+    el.style.paddingInline = `${padInline}px`;
     el.style.height = "0px";
-    el.style.height = `${Math.max(pillHeight, el.scrollHeight + 2)}px`;
-  }, [draft, pillWidth, pillHeight]);
+    let scrollH = el.scrollHeight;
+    if (isSingleLine && draft && scrollH + 2 > basePillHeight) {
+      const domWidth = measureDomSingleLineWidth(el, draft);
+      if (Number.isFinite(domWidth) && domWidth > 0) {
+        const widened = Math.min(
+          EDGE_NOTE_MAX_TEXT + EDGE_NOTE_PAD_X * 2,
+          Math.ceil(domWidth + EDGE_NOTE_PAD_X * 2),
+        );
+        if (widened > pillWidth) {
+          el.style.width = `${widened}px`;
+          const widenedInner = Math.min(EDGE_NOTE_MAX_TEXT + 2, widened - 6);
+          el.style.paddingInline = `${Math.max(2, Math.floor((widened - 2 - widenedInner) / 2))}px`;
+          scrollH = el.scrollHeight;
+        }
+      }
+    }
+    el.style.height = `${Math.max(pillHeight, scrollH + 2)}px`;
+  }, [draft, pillWidth, pillHeight, padInline, isSingleLine, basePillHeight]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -298,7 +354,12 @@ export function EdgeLabelEditor({
       autoFocus
       data-connection-label=""
       data-theme={theme}
-      style={{ width: `${pillWidth}px`, minHeight: `${EDGE_NOTE_PILL_H + 2}px` }}
+      style={{
+        width: `${pillWidth}px`,
+        minHeight: `${basePillHeight}px`,
+        paddingInline: `${padInline}px`,
+        ...(borderColor ? { borderColor } : {}),
+      }}
       className={className ? `q-chrome-surface q-edge-label-editor nodrag nopan nowheel ${className}` : "q-chrome-surface q-edge-label-editor nodrag nopan nowheel"}
       onChange={event => setDraft(event.target.value.replace(/[\r\n]+/g, " "))}
       onPointerDown={event => event.stopPropagation()}

@@ -5,6 +5,7 @@ import { arrowRotationForSide } from "./bezier.js";
 import { visibleWorldRect } from "./camera.js";
 import {
   EDGE_NOTE_FONT_PX,
+  EDGE_NOTE_FONT_SANS,
   EDGE_NOTE_PAD_Y,
   GROUP_LABEL_BASELINE_OFFSET_WORLD,
   GROUP_LABEL_FONT_SANS,
@@ -232,7 +233,7 @@ export function drawEdgeNotePill(
   if (!layout) return;
   const { rect, lines, lineHeight } = layout;
   ctx.save();
-  ctx.font = `500 ${EDGE_NOTE_FONT_PX}px ${FONT_SANS}`;
+  ctx.font = `500 ${EDGE_NOTE_FONT_PX}px ${EDGE_NOTE_FONT_SANS}`;
   traceRoundedRect(ctx, rect.x, rect.y, rect.width, rect.height, 6);
   ctx.fillStyle = theme.edgeLabelBg;
   ctx.fill();

@@ -1143,3 +1143,99 @@ test("nested list guide line runs continuously beside wrapped parent lines", asy
   });
   expect(collapsedAfter).toBe("none");
 });
+
+test("edge label editor stays single-line for CJK, keeps preview metrics, and matches colored edge border", async ({ page }) => {
+  await page.goto("/");
+  const noteRight = await sideMidpoint(card(page, "note"), "right");
+  const waveLeft = await sideMidpoint(card(page, "wave"), "left");
+  const midX = (noteRight.x + waveLeft.x) / 2;
+  const midY = (noteRight.y + waveLeft.y) / 2;
+
+  // Select edge and recolor to Green
+  await page.mouse.click(midX, midY);
+  const menu = page.getByRole("menu", { name: "Connection menu" });
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitemradio", { name: "Green color" }).click();
+  await menu.getByRole("menuitem", { name: "Edit connection label" }).click();
+
+  const labelInput = page.getByRole("textbox", { name: "Connection label" });
+  await expect(labelInput).toBeVisible();
+
+  // Check colored edge border, no box-shadow, and matching theme background/text
+  const visual = await labelInput.evaluate(el => {
+    const cs = getComputedStyle(el);
+    return {
+      borderColor: cs.borderColor,
+      boxShadow: cs.boxShadow,
+      paddingTop: cs.paddingTop,
+      paddingBottom: cs.paddingBottom,
+    };
+  });
+  expect(visual.boxShadow).toBe("none");
+  expect(visual.paddingTop).toBe("3px");
+  expect(visual.paddingBottom).toBe("3px");
+  // Green swatch border differs from default selection blue rgb(0, 89, 220)
+  expect(visual.borderColor).not.toBe("rgb(0, 89, 220)");
+
+  // Measure single-line CJK labels (including 4-char and 12-char) against canvas font metrics
+  for (const sample of ["降低成本", "这是一个十二个字的中文测试"]) {
+    await labelInput.fill(sample);
+    const metrics = await labelInput.evaluate((el, text) => {
+      const ta = el as HTMLTextAreaElement;
+      const c = document.createElement("canvas").getContext("2d")!;
+      c.font = '500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif';
+      const expectedW = Math.ceil(c.measureText(text).width + 16);
+      return {
+        offsetW: ta.offsetWidth,
+        offsetH: ta.offsetHeight,
+        scrollH: ta.scrollHeight,
+        expectedW,
+      };
+    }, sample);
+    expect(metrics.offsetH).toBe(26);
+    expect(metrics.scrollH + 2).toBeLessThanOrEqual(26);
+    expect(Math.abs(metrics.offsetW - metrics.expectedW)).toBeLessThanOrEqual(2);
+  }
+
+  // Multi-line CJK text stays consistent in height between editor and expected pill lines
+  const longCjk = "这是一个比较长的中文连线标签用来测试自动换行是否与预览完全一致";
+  await labelInput.fill(longCjk);
+  const multiMetrics = await labelInput.evaluate((el, text) => {
+    const ta = el as HTMLTextAreaElement;
+    const c = document.createElement("canvas").getContext("2d")!;
+    c.font = '500 14px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif';
+    // Rough line count check at 220px limit
+    let lines = 1;
+    let cur = "";
+    for (const ch of Array.from(text)) {
+      if (c.measureText(cur + ch).width > 220 && cur) {
+        lines += 1;
+        cur = ch;
+      } else {
+        cur += ch;
+      }
+    }
+    const expectedH = lines * 18 + 8;
+    return {
+      offsetH: ta.offsetHeight,
+      scrollH: ta.scrollHeight,
+      expectedH,
+      lines,
+    };
+  }, longCjk);
+  expect(multiMetrics.lines).toBeGreaterThanOrEqual(2);
+  expect(multiMetrics.offsetH).toBe(multiMetrics.expectedH);
+
+  await labelInput.press("Enter");
+  await expect(labelInput).toHaveCount(0);
+  const data = await exported(page);
+  expect(data.edges[0]?.label).toBe(longCjk);
+
+  // Re-open editor by clicking midpoint again and confirm height matches
+  await page.mouse.click(midX, midY);
+  await expect(menu).toBeVisible();
+  await menu.getByRole("menuitem", { name: "Edit connection label" }).click();
+  await expect(labelInput).toBeVisible();
+  const reopenH = await labelInput.evaluate(el => (el as HTMLTextAreaElement).offsetHeight);
+  expect(reopenH).toBe(multiMetrics.expectedH);
+});

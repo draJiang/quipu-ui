@@ -6,6 +6,12 @@ import {
   computeNestedGroupFrame,
   partitionGroupSelection,
 } from "@quipu/ui/engine/board-group-geometry";
+import {
+  EDGE_NOTE_FONT_SANS,
+  EDGE_NOTE_LINE_HEIGHT,
+  EDGE_NOTE_PAD_Y,
+  layoutEdgeNotePill,
+} from "@quipu/ui/engine/scene-store";
 import type { BoardScene, Edge } from "../src/types.ts";
 
 const scene: BoardScene = {
@@ -373,4 +379,19 @@ test("partitionGroupSelection and create-group preserve selected groups as neste
   assert.deepEqual(wrapped5.groups.find(g => g.id === "gOuter")?.nodeIds, ["midCard"]);
   assert.deepEqual(wrapped5.groups.find(g => g.id === "gInner")?.nodeIds, ["inCard"]);
   assert.deepEqual(wrapped5.groups.find(g => g.id === "gSuper")?.nodeIds, ["outside"]);
+});
+
+test("edge note pill font stack and layout dimensions stay aligned", () => {
+  assert.match(EDGE_NOTE_FONT_SANS, /PingFang SC/);
+  assert.match(EDGE_NOTE_FONT_SANS, /Hiragino Sans GB/);
+
+  const single = layoutEdgeNotePill("降低成本", { x: 100, y: 100 }, 1);
+  assert.ok(single);
+  assert.equal(single.lines.length, 1);
+  assert.equal(single.rect.height, EDGE_NOTE_LINE_HEIGHT + EDGE_NOTE_PAD_Y * 2);
+
+  const multi = layoutEdgeNotePill("连".repeat(30), { x: 100, y: 100 }, 1);
+  assert.ok(multi);
+  assert.ok(multi.lines.length >= 2);
+  assert.equal(multi.rect.height, multi.lines.length * EDGE_NOTE_LINE_HEIGHT + EDGE_NOTE_PAD_Y * 2);
 });

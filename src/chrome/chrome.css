@@ -9,6 +9,8 @@
   --q-chrome-accent: var(--board-selection, #0059dc);
   --q-chrome-destructive: var(--color-destructive, #dc2626);
   --q-chrome-ring: var(--ring, #a3a3a3);
+  --q-edge-label-bg: #ffffff;
+  --q-edge-label-fg: #171717;
   font-family: var(--quipu-font-sans, system-ui, -apple-system, sans-serif);
   color: var(--q-popover-fg);
   box-sizing: border-box;
@@ -31,6 +33,8 @@
   --q-chrome-accent: var(--board-selection, #4c8dff);
   --q-chrome-destructive: var(--color-destructive, #f87171);
   --q-chrome-ring: var(--ring, #737373);
+  --q-edge-label-bg: #1f1f23;
+  --q-edge-label-fg: #f4f4f5;
 }
 
 .q-color-swatch {
@@ -115,14 +119,18 @@
   overflow: hidden;
   border-radius: 6px;
   border: 1px solid var(--q-chrome-accent);
-  background: var(--q-popover);
-  color: var(--q-popover-fg);
-  padding: 4px 8px;
+  background: var(--q-edge-label-bg);
+  color: var(--q-edge-label-fg);
+  padding: 3px 2px;
   text-align: center;
+  font-family: var(--quipu-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif);
   font-size: 14px;
   font-weight: 500;
   line-height: 18px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  box-shadow: none;
   outline: none;
 }
 

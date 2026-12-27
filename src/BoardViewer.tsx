@@ -2896,6 +2896,7 @@ export function BoardViewer({
                 key={edgeForEdit.id}
                 initialValue={edgeForEdit.label ?? ""}
                 theme={theme}
+                color={edgeForEdit.color}
                 onCommit={value => {
                   setEditingEdgeId(null);
                   if (value !== (edgeForEdit.label ?? "")) {
