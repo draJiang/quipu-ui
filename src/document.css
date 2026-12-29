@@ -41,6 +41,17 @@
   --list-number-color: color-mix(in srgb, currentColor 58%, transparent);
   --list-guide-color: color-mix(in srgb, var(--foreground) 12%, transparent);
   --list-guide-hover-color: color-mix(in srgb, var(--foreground) 22%, transparent);
+  --checklist-size: 15px;
+  --checklist-radius: 4px;
+  --checklist-border: rgba(23, 23, 23, 0.28);
+  --checklist-border: color-mix(in srgb, var(--foreground, #171717) 28%, transparent);
+  --checklist-border-hover: rgba(23, 23, 23, 0.48);
+  --checklist-border-hover: color-mix(in srgb, var(--foreground, #171717) 48%, transparent);
+  --checklist-fill: var(--foreground, #171717);
+  --checklist-check-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23fafafa' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.2 8.4 6.5 11.7 12.8 4.6'/%3E%3C/svg%3E");
+  --checklist-checked-text: var(--muted-foreground, rgba(23, 23, 23, 0.54));
+  --checklist-checked-line: rgba(23, 23, 23, 0.34);
+  --checklist-checked-line: color-mix(in srgb, var(--checklist-checked-text) 62%, transparent);
   --note-highlight: rgba(245, 196, 48, 0.36);
 }
 
@@ -411,6 +422,50 @@
 }
 .bn-editor .bn-block-group .bn-block:not(:has(> .bn-toggle-wrapper)) .bn-block-group .bn-block-outer:not([data-prev-depth-changed])::before {
   border-left-color: var(--list-guide-color);
+}
+
+/* Neutral Ink checklist (aligned with shadcn Checkbox): keeps the 24px gutter
+   and centers the 15px box at x=10px so it stays aligned with nested indent guides.
+   Leave cursor untouched so read-only surfaces keep cursor: default. */
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div:has(> input) {
+  display: flex;
+  align-items: center;
+  height: calc(var(--doc-base-size, 1rem) * var(--doc-body-leading, 1.5));
+  flex-shrink: 0;
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  box-sizing: border-box;
+  width: var(--checklist-size);
+  height: var(--checklist-size);
+  margin: 0 6.5px 0 2.5px;
+  padding: 0;
+  border-radius: var(--checklist-radius);
+  border: 1.25px solid var(--checklist-border);
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:not(:disabled):not(:checked):hover {
+  border-color: var(--checklist-border-hover);
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:checked {
+  background-color: var(--checklist-fill);
+  border-color: var(--checklist-fill);
+  background-image: var(--checklist-check-image);
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"] > div > input[type="checkbox"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--foreground, #171717) 22%, transparent);
+}
+.bn-editor .bn-block-content[data-content-type="checkListItem"][data-checked="true"] > .bn-inline-content {
+  color: var(--checklist-checked-text);
+  text-decoration: line-through;
+  text-decoration-color: var(--checklist-checked-line);
 }
 
 /* Shared inline `code` across BlockNote editor, static/baked previews, AI markdown, and NotePreviewLines. */

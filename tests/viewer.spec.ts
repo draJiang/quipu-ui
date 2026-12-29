@@ -1239,3 +1239,92 @@ test("edge label editor stays single-line for CJK, keeps preview metrics, and ma
   const reopenH = await labelInput.evaluate(el => (el as HTMLTextAreaElement).offsetHeight);
   expect(reopenH).toBe(multiMetrics.expectedH);
 });
+
+test("neutral ink checklist styles render cleanly in light and dark themes and stay aligned at x=10px", async ({ page }) => {
+  await page.goto("/");
+  await page.evaluate(() => {
+    const existing = document.getElementById("checklist-style-test-host");
+    if (existing) existing.remove();
+    const host = document.createElement("div");
+    host.id = "checklist-style-test-host";
+    host.style.cssText = "position:fixed;left:40px;top:40px;width:420px;display:grid;gap:16px;z-index:9999;";
+    host.innerHTML = ["light", "dark"].map(theme => `
+      <div class="q-ui" data-theme="${theme}" style="padding:16px;background:${theme === "dark" ? "#1e1e1e" : "#ffffff"};">
+        <div class="bn-editor">
+          <div class="bn-block-group" data-node-type="blockGroup">
+            <div class="bn-block-outer" data-node-type="blockOuter" data-id="${theme}-done">
+              <div class="bn-block" data-node-type="blockContainer">
+                <div class="bn-block-content" data-content-type="checkListItem" data-checked="true">
+                  <div><input type="checkbox" checked readonly /></div>
+                  <p class="bn-inline-content">Completed task</p>
+                </div>
+              </div>
+            </div>
+            <div class="bn-block-outer" data-node-type="blockOuter" data-id="${theme}-todo">
+              <div class="bn-block" data-node-type="blockContainer">
+                <div class="bn-block-content" data-content-type="checkListItem" data-checked="false">
+                  <div><input type="checkbox" readonly /></div>
+                  <p class="bn-inline-content">Open task</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `).join("");
+    document.body.appendChild(host);
+  });
+
+  const result = await page.locator("#checklist-style-test-host").evaluate(host => {
+    const inspect = (theme: string) => {
+      const scope = host.querySelector<HTMLElement>(`.q-ui[data-theme="${theme}"]`)!;
+      const doneContent = scope.querySelector<HTMLElement>(`[data-id="${theme}-done"] .bn-block-content`)!;
+      const doneInput = doneContent.querySelector<HTMLInputElement>("input")!;
+      const doneText = doneContent.querySelector<HTMLElement>(".bn-inline-content")!;
+      const todoContent = scope.querySelector<HTMLElement>(`[data-id="${theme}-todo"] .bn-block-content`)!;
+      const todoInput = todoContent.querySelector<HTMLInputElement>("input")!;
+      const todoText = todoContent.querySelector<HTMLElement>(".bn-inline-content")!;
+      const todoContentRect = todoContent.getBoundingClientRect();
+      const todoInputRect = todoInput.getBoundingClientRect();
+      const doneInputStyle = getComputedStyle(doneInput);
+      const todoInputStyle = getComputedStyle(todoInput);
+      const doneTextStyle = getComputedStyle(doneText);
+      const todoTextStyle = getComputedStyle(todoText);
+      return {
+        todoAppearance: todoInputStyle.appearance,
+        todoWidth: todoInputRect.width,
+        todoHeight: todoInputRect.height,
+        todoRadius: todoInputStyle.borderRadius,
+        todoBg: todoInputStyle.backgroundColor,
+        todoBgImage: todoInputStyle.backgroundImage,
+        todoCenterX: (todoInputRect.left - todoContentRect.left) + todoInputRect.width / 2,
+        doneBg: doneInputStyle.backgroundColor,
+        doneBgImage: doneInputStyle.backgroundImage,
+        doneTextLine: doneTextStyle.textDecorationLine,
+        doneTextColor: doneTextStyle.color,
+        todoTextColor: todoTextStyle.color,
+        doneTextDecorationColor: doneTextStyle.textDecorationColor,
+        rootFg: getComputedStyle(scope).color,
+      };
+    };
+    return { light: inspect("light"), dark: inspect("dark") };
+  });
+
+  for (const theme of ["light", "dark"] as const) {
+    const m = result[theme];
+    expect(m.todoAppearance).toBe("none");
+    expect(m.todoWidth).toBe(15);
+    expect(m.todoHeight).toBe(15);
+    expect(m.todoRadius).toBe("4px");
+    expect(m.todoBg).toBe("rgba(0, 0, 0, 0)");
+    expect(m.todoBgImage).toBe("none");
+    expect(Math.abs(m.todoCenterX - 10)).toBeLessThanOrEqual(0.5);
+    expect(m.doneBg).toBe(m.rootFg);
+    expect(m.doneBgImage).toContain("data:image/svg+xml");
+    expect(m.doneTextLine).toContain("line-through");
+    expect(m.doneTextColor).not.toBe(m.todoTextColor);
+    expect(m.doneTextDecorationColor).not.toBe(m.todoTextColor);
+  }
+  expect(result.light.doneBgImage).toContain("%23fafafa");
+  expect(result.dark.doneBgImage).toContain("%23181818");
+});
